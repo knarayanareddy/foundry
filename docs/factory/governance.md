@@ -83,6 +83,9 @@ or buggy agent must not be able to weaken them. On the GitHub repo:
    review (owner); require status checks (`ci`) to pass; **no force-push; no
    deletions**; include admins.
 2. **Restrict who can bypass** — nobody (owner included) merges without a review.
+   On a solo repo this is unsatisfiable (GitHub forbids self-approval): use
+   `--approvals 0` until a second reviewer exists, and raise it then. The
+   guarantee that matters — *a human merges* — holds in both cases.
 3. **Environment protection** on any deploy environment: required reviewers.
 4. Workflow `permissions:` blocks are least-privilege (see `.github/workflows/`;
    `scripts/check-workflows.sh` fails the build if one is missing or if any

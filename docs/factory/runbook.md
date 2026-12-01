@@ -23,12 +23,18 @@ git push -u origin main
 ## 2. One-shot setup
 
 ```bash
-bash scripts/setup-repo.sh <you>/foundry --issues
+bash scripts/setup-repo.sh <you>/foundry --issues --approvals 0
 ```
 
-Creates: the 5 factory labels, the `protect-main` ruleset (PR + 1 approval +
+Creates: the 5 factory labels, the `protect-main` ruleset (PR + approvals +
 `test` checks + no force-push/deletion/force-merge), and the 3 starter tickets
-from `tickets/`. Idempotent — re-run safely. If the ruleset API call fails, the
+from `tickets/`. It ends by reading the repo back (labels, ruleset, open issues)
+rather than asserting success. Idempotent — re-run safely.
+
+**`--approvals 0` on a solo repo.** GitHub forbids approving your own PR, so a
+requirement of 1 with no second reviewer blocks *every* merge, including the
+first one. Default is 1; pass 0 until someone else can review, or add yourself
+as a bypass actor afterwards. A human still merges either way. If the ruleset API call fails, the
 script prints the manual-clicks fallback (`governance.md` §5 is the checklist).
 
 **Verify:** Settings → Rulesets shows `protect-main` **active**; labels exist;
