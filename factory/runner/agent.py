@@ -11,6 +11,7 @@ structured JSON contract so the runner can enforce gates without trusting prose.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -27,6 +28,12 @@ RESULT_CONTRACT = {
               "duration_sec": 0.0, "cost_usd": 0.0},  # optional telemetry
     "notes": "short summary",
 }
+
+#: Provenance (R10-lite, 12-Factor AgentOps): a run is reproducible only if you
+#: know *which* agent build and *which* prompt produced it. `usage.model` names
+#: the model; these two name the binary and the exact prompt text. Both are
+#: carried on `AgentResult` and recorded in `state.json`.
+PROMPT_SHA_LEN = 16
 
 DEFAULT_DISALLOWED_TOOLS = [
     "Bash(git push:*)",
@@ -90,6 +97,37 @@ def wrap_untrusted(text: str) -> str:
     pass it through this wrapper.
     """
     return f"{UNTRUSTED_BEGIN}\n{text}\n{UNTRUSTED_END}\n{UNTRUSTED_INSTRUCTION}"
+
+
+def prompt_sha(prompt: str) -> str:
+    """Short stable digest of a built prompt (R10-lite).
+
+    Hex prefix rather than the full 64 characters: this goes into run evidence
+    and into KPI grouping, where 16 hex digits (64 bits) already make an
+    accidental collision impossible at any realistic prompt count, and a
+    readable identifier beats a 64-character wall. Two prompts that differ by
+    one character hash differently, which is the whole point: a template edit
+    invalidates the comparison.
+    """
+    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:PROMPT_SHA_LEN]
+
+
+def agent_version(run=subprocess.run, timeout_sec: int = 10) -> str:
+    """Version of the installed agent CLI; `"unknown"` if it cannot be read.
+
+    Never raises: provenance is evidence, not a gate. A run must not die because
+    `claude --version` was slow, and a lie is worse than a gap — so an unreadable
+    version is recorded as `unknown` and the run continues.
+    """
+    try:
+        proc = run(["claude", "--version"], capture_output=True, text=True,
+                   timeout=timeout_sec)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if getattr(proc, "returncode", 1) != 0:
+        return "unknown"
+    out = (proc.stdout or "").strip().splitlines()
+    return out[0][:80] if out and out[0] else "unknown"
 
 
 def build_agent_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -204,6 +242,10 @@ class AgentResult:
     dispositions: dict[str, str] = field(default_factory=dict)  # finding-id -> disposition
     usage: dict = field(default_factory=dict)  # optional telemetry (model/tokens/cost)
     notes: str = ""
+    # Provenance (R10-lite). Default empty so an adapter that cannot supply it
+    # degrades honestly instead of inventing a version.
+    agent_version: str = ""
+    prompt_sha: str = ""
 
 
 class AgentAdapter(Protocol):
@@ -224,6 +266,10 @@ class StubAgent:
         self.calls: list[tuple[str, int]] = []
         self.received_disallowed: list[list[str]] = []
 
+    #: Recorded in `state.json` so a simulated run is distinguishable from a
+    #: real one at a glance — never mistakable for a Claude Code run.
+    agent_version = "stub"
+
     def _script(self, ticket_number: int) -> dict:
         return self.scripts.get(ticket_number, {})
 
@@ -234,6 +280,8 @@ class StubAgent:
             open_questions=list(script.get("open_questions", [])),
             notes=script.get("wisdom_notes", "investigated fit, reuse, blast radius"),
             usage=dict(script.get("usage", {})),
+            agent_version=self.agent_version,
+            prompt_sha=prompt_sha(build_wisdom_prompt(ticket_number, ticket_body)),
         )
 
     def implement(self, ticket_body: str, ticket_number: int, context: str) -> AgentResult:
@@ -246,6 +294,8 @@ class StubAgent:
             committed=True,
             usage=dict(script.get("usage", {})),
             notes="implemented per ticket; red test first",
+            agent_version=self.agent_version,
+            prompt_sha=prompt_sha(build_implement_prompt(ticket_number, ticket_body, context)),
         )
 
     def fix_round(self, ticket_body: str, ticket_number: int,
@@ -265,6 +315,8 @@ class StubAgent:
             dispositions={str(f["id"]): "fixed" for f in findings},
             usage=dict(script.get("usage", {})),
             notes=f"fixed {len(findings)} finding(s) with red tests first",
+            agent_version=self.agent_version,
+            prompt_sha=prompt_sha(build_fix_prompt(ticket_number, ticket_body, findings)),
         )
 
 
@@ -301,6 +353,19 @@ class ClaudeAgent:
         self.disallowed_tools = disallowed_tools
         self.timeout_sec = timeout_sec
         self.scrub_credentials = scrub_credentials
+        self._version: str | None = None
+
+    def version(self) -> str:
+        """Agent CLI version, probed once per adapter instance (R10-lite)."""
+        if self._version is None:
+            self._version = agent_version()
+        return self._version
+
+    def _stamp(self, result: AgentResult, prompt: str) -> AgentResult:
+        """Attach provenance to every result that crosses the boundary."""
+        result.agent_version = self.version()
+        result.prompt_sha = prompt_sha(prompt)
+        return result
 
     def _run(self, prompt: str) -> AgentResult:
         cmd = build_claude_command(prompt, self.model, self.disallowed_tools, self.timeout_sec)
@@ -313,11 +378,11 @@ class ClaudeAgent:
                 timeout=self.timeout_sec,
             )
         if proc.returncode != 0:
-            return AgentResult(
+            return self._stamp(AgentResult(
                 committed=False,
                 notes=f"agent run failed (exit {proc.returncode}): {proc.stderr.strip()[:300]}",
-            )
-        return self._read_result()
+            ), prompt)
+        return self._stamp(self._read_result(), prompt)
 
     def _read_result(self) -> AgentResult:
         path = f"{self.workdir}/factory/.run/result.json"

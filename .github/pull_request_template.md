@@ -13,6 +13,10 @@ Closes #
 ## What I verified (behavior, not just review)
 <!-- commands/journeys run; observed results; evidence links -->
 
+## Rollback
+<!-- what changed + how to undo it: revert command, affected files. The runner
+     fills this in for factory PRs; humans say the same thing in one line. -->
+
 ## Factory evidence
 <!-- run log path (evidence/runs/...), review link, reviewed commit SHA -->
 

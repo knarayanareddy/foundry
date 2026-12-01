@@ -181,6 +181,22 @@ class InlineCommentTests(unittest.TestCase):
                            [self._comment("👍")])
         self.assertEqual(r.findings, [])
 
+    def test_inline_suggested_code_is_kept(self) -> None:
+        """R8: the reviewer's proposed patch is the strongest triage signal."""
+        body = ("**High** · Bug · Blockers sort after did\n"
+                "```suggestion\nif not entry.blockers:\n    continue\n```\n")
+        r = review_from_gh([self._review(body="")], "sha-head",
+                           [self._comment(body)])
+        self.assertEqual(len(r.findings), 1)
+        self.assertIn("if not entry.blockers", r.findings[0].suggested_code)
+
+    def test_inline_identifier_backticks_are_not_suggested_code(self) -> None:
+        """Inline `code` is an identifier, not a patch — inflating this signal
+        would make the triage order meaningless."""
+        r = review_from_gh([self._review(body="")], "sha-head",
+                           [self._comment("High: `pulse/digest.py` sorts wrong")])
+        self.assertEqual(r.findings[0].suggested_code, "")
+
     def test_body_and_inline_findings_are_merged(self) -> None:
         r = review_from_gh([self._review(body=HEADING_FIXTURE)], "sha-head",
                            [self._comment("**Medium** · Requirement gap · AC2 unmet")])

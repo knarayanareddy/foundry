@@ -9,6 +9,13 @@ cadence that makes it a *system* instead of a vibe. Thirty minutes, weekly.
    or a stuck-run postmortem, pick exactly **one** question. Examples:
    *"Why do fix rounds peak at round 1 for digest tickets but not server ones?"*
    *"Which gate fires most often, and is it earning its friction?"*
+   *"Of the findings we disputed, what fraction were functional-defect claims —
+   and did `main` prove us right?"* That last question is answerable because
+   dispositions are data, not prose: every run writes them to
+   `evidence/runs/<run>/state.json` under `dispositions` (finding type,
+   severity, whether the reviewer supplied code, the round). Mine that file,
+   not the run-log comments — `jq -r '.dispositions[] | [.type, .disposition,
+   .has_suggested_code] | @tsv' evidence/runs/*/state.json` is the whole query.
 2. **Candidate rule.** If the answer suggests a durable rule, draft it in
    `factory/rules/` using the rule format there (id, source lesson, enforcement
    location, adoption test). A rule without an enforcement location is a wish.
@@ -38,7 +45,8 @@ R-003 deny-list boundary) are distilled from `docs/factory/lessons.md` #7,
 |---|---|---|
 | Run outcomes, KPIs | `evidence/runs/` via `make kpi` | weekly |
 | Lessons | `docs/factory/lessons.md` | as they happen |
-| Review findings + dispositions | PR comments + run logs | per run |
+| Review findings + dispositions | `state.json` → `dispositions` (mined by type/severity/suggested-code) | per run |
 | Stuck/escalated runs | `agent-stuck`/`agent-needs-help` tickets | as they happen |
 | Telemetry (tokens/cost) | run logs (once a real agent runs) | weekly |
+| Provenance (`agent.version`, `prompts.<stage>`) | `state.json` — which CLI build and which prompt text produced the outcome | weekly / on any regression |
 | Agent decisions on guarded paths | `evidence/decisions/` (ASR exports) | monthly |

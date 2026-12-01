@@ -16,3 +16,5 @@ Format per delivery (`YYYY-MM-DD-<slug>.md`):
 Deliveries:
 
 - [2026-12-01 — foundation (stages 0–2)](2026-12-01-foundation.md)
+- [2026-12-01 — run wiring (agent install + reviewer adapters)](2026-12-01-run-wiring.md)
+- [2026-12-01 — Stage 4A remainder (R8, R15, R16, R10-lite)](2026-12-01-stage-4a-remainder.md)

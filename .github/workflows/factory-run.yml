@@ -32,8 +32,26 @@ jobs:
 
       # Fail in seconds on a misconfigured job instead of spending the hour and
       # leaving a ticket labelled agent-stuck (which reads as a factory fault,
-      # not an environment one). Checks: git, gh, a forge token, --repo, and the
-      # agent binary.
+      # not an environment one).
+      - name: Model key present?
+        env:
+          AGENT_KEY: ${{ secrets.AGENT_API_KEY }}
+        run: |
+          if [ -z "$AGENT_KEY" ]; then
+            echo "::error::AGENT_API_KEY is not set. Add it in Settings -> Secrets and"
+            echo "::error::variables -> Actions, or the agent cannot authenticate."
+            exit 1
+          fi
+
+      # The agent CLI the runner drives. Version-pinned on purpose: an unpinned
+      # agent is an unreproducible input to every run, and 12-Factor AgentOps
+      # wants the runtime pinned the same way the action SHAs above are.
+      # (`build_agent_env` strips every forge credential from this process; it
+      # keeps only the model key.)
+      - name: Install the agent CLI
+        run: npm install --global @anthropic-ai/claude-code@2.1.334
+
+      # Preflight: git, gh, a forge token, --repo, and the agent binary.
       - name: Preflight (agent, forge, repo)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,7 +67,10 @@ jobs:
           # The agent gets the model key and nothing else — `build_agent_env()`
           # strips GH_TOKEN/GITHUB_TOKEN and friends from its environment, and
           # the checkout's git auth is withheld for the duration of the run.
-          # ANTHROPIC_API_KEY: ${{ secrets.AGENT_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.AGENT_API_KEY }}
+          # Pin the model as deliberately as the CLI: an unpinned model is the
+          # same unreproducible input as an unpinned binary.
+          FOUNDRY_AGENT_MODEL: claude-sonnet-4-5-20250929
         run: python3 -m factory.runner.runner tick
       # NOTE: no merge step exists here, by design. Merging is a human act
       # enforced by branch rulesets (docs/factory/governance.md).

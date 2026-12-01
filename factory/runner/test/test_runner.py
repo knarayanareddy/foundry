@@ -33,9 +33,12 @@ from factory.runner.runner import (
     LABEL_WORKING,
     Runner,
     RunnerConfig,
+    agent_model,
     guarded_paths_touched,
     preflight,
     redact,
+    rollback_note,
+    triage_order,
 )
 
 CONFORMING_BODY = (
@@ -402,7 +405,7 @@ class ReviewStateTests(RunnerHarness):
         self.seed(forge)
         runner, _, _ = self.make_runner(forge)
         self.assertEqual(runner.tick(), LABEL_NEEDS_HELP)
-        self.assertIn("no completed Qodo review", forge.comments[7][-1])
+        self.assertIn("no completed review", forge.comments[7][-1])
 
     def test_timeout_review_escalates(self) -> None:
         forge = self._pr_forge(lambda sha: Review(sha=sha, status="timeout"))
@@ -619,6 +622,224 @@ class RedactionShapeTests(unittest.TestCase):
         self.assertEqual(redact(text), text)
 
 
+def _state(evidence_dir: str, prefix: str = "run-issue-7") -> dict:
+    run_dirs = [d for d in os.listdir(evidence_dir) if d.startswith(prefix)]
+    assert len(run_dirs) == 1, run_dirs
+    with open(os.path.join(evidence_dir, run_dirs[0], "state.json"), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+class RollbackTransparencyTests(RunnerHarness):
+    """R16: every push says what changed and how to undo it."""
+
+    def test_note_names_the_commit_branch_and_files(self) -> None:
+        note = rollback_note("abc1234", ["pulse/digest.py", "tests/test_digest.py"], "agent/x")
+        self.assertIn("git revert --no-edit abc1234", note)
+        self.assertIn("agent/x", note)
+        self.assertIn("pulse/digest.py", note)
+        self.assertIn("tests/test_digest.py", note)
+
+    def test_note_is_honest_when_nothing_is_reported(self) -> None:
+        note = rollback_note("abc1234", [])
+        self.assertIn("no file changes reported", note)
+        self.assertIn("close this PR unmerged", note)  # the real undo before merge
+
+    def test_pr_body_carries_the_rollback_section(self) -> None:
+        forge = self.clean_review_hook()
+        self.seed(forge)
+        runner, _, _ = self.make_runner(forge)
+        self.assertEqual(runner.tick(), LABEL_DONE)
+        pr = next(iter(forge.prs.values()))
+        self.assertIn("## Rollback", pr.body)
+        self.assertIn("git revert --no-edit", pr.body)
+
+    def test_fix_round_comment_carries_it_too(self) -> None:
+        class Hook(StubForge):
+            def create_pr(self, branch, title, body, head_sha):
+                pr = super().create_pr(branch, title, body, head_sha)
+                self.script_reviews(branch, [
+                    Review(sha=head_sha, status="completed", findings=[
+                        Finding(id=1, severity="High", ftype="Bug", title="real bug"),
+                    ]),
+                    Review(sha=head_sha, status="completed", findings=[]),
+                ])
+                return pr
+
+        forge = Hook()
+        forge.rekey_reviews = True
+        self.seed(forge)
+        runner, _, _ = self.make_runner(forge)
+        self.assertEqual(runner.tick(), LABEL_DONE)
+        fix_comments = [c for c in forge.comments[7] if "fix round" in c]
+        self.assertTrue(fix_comments)
+        self.assertIn("Rollback", fix_comments[0])
+        self.assertIn("git revert --no-edit", fix_comments[0])
+
+
+class ProvenanceTests(RunnerHarness):
+    """R10-lite: which agent build and which prompt produced this outcome."""
+
+    def test_state_records_agent_version_and_prompt_shas(self) -> None:
+        forge = self.clean_review_hook()
+        self.seed(forge)
+        runner, _, _ = self.make_runner(forge)
+        self.assertEqual(runner.tick(), LABEL_DONE)
+        state = _state(self.evidence)
+        self.assertEqual(state["agent"]["version"], "stub")
+        self.assertIn("prompts", state)
+        for stage in ("wisdom", "build"):
+            self.assertRegex(state["prompts"][stage], r"^[0-9a-f]{16}$")
+        # the hash identifies *content*: the two stages differ, so a template
+        # edit is visible in the evidence rather than silently absorbed
+        self.assertNotEqual(state["prompts"]["wisdom"], state["prompts"]["build"])
+
+    def test_fix_round_prompts_are_recorded_separately(self) -> None:
+        class Hook(StubForge):
+            def create_pr(self, branch, title, body, head_sha):
+                pr = super().create_pr(branch, title, body, head_sha)
+                self.script_reviews(branch, [
+                    Review(sha=head_sha, status="completed", findings=[
+                        Finding(id=1, severity="High", ftype="Bug", title="real bug"),
+                    ]),
+                    Review(sha=head_sha, status="completed", findings=[]),
+                ])
+                return pr
+
+        forge = Hook()
+        forge.rekey_reviews = True
+        self.seed(forge)
+        runner, _, _ = self.make_runner(forge)
+        self.assertEqual(runner.tick(), LABEL_DONE)
+        state = _state(self.evidence)
+        self.assertIn("fix_round_1", state["prompts"])
+
+    def test_provenance_survives_in_the_run_log_mirror(self) -> None:
+        """Actions workspaces are ephemeral; the ticket mirror is the durable copy."""
+        forge = self.clean_review_hook()
+        self.seed(forge)
+        runner, _, _ = self.make_runner(forge)
+        runner.tick()
+        mirrors = [c for c in forge.comments[7] if "Run log mirror" in c]
+        self.assertEqual(len(mirrors), 1)
+        self.assertIn("provenance", mirrors[0])
+        self.assertIn("agent=stub", mirrors[0])
+
+    def test_agent_result_defaults_to_no_provenance(self) -> None:
+        result = AgentResult(committed=True)
+        self.assertEqual(result.agent_version, "")
+        self.assertEqual(result.prompt_sha, "")
+
+
+class DispositionLogTests(RunnerHarness):
+    """R8: dispositions are mined as data, not read as prose."""
+
+    def _fix_run(self, findings):
+        class Hook(StubForge):
+            def create_pr(self, branch, title, body, head_sha):
+                pr = super().create_pr(branch, title, body, head_sha)
+                self.script_reviews(branch, [
+                    Review(sha=head_sha, status="completed", findings=findings),
+                    Review(sha=head_sha, status="completed", findings=[]),
+                ])
+                return pr
+
+        forge = Hook()
+        forge.rekey_reviews = True
+        self.seed(forge)
+        runner, _, _ = self.make_runner(forge)
+        return runner, forge
+
+    def test_dispositions_land_in_state_with_mining_context(self) -> None:
+        findings = [
+            Finding(id=1, severity="High", ftype="Bug", title="real bug",
+                    suggested_code="if not items:\n    return EMPTY"),
+            Finding(id=2, severity="Medium", ftype="Style", title="nitpick"),
+        ]
+        runner, forge = self._fix_run(findings)
+        self.assertEqual(runner.tick(), LABEL_DONE)
+        recorded = _state(self.evidence)["dispositions"]
+        self.assertEqual(recorded["1"]["disposition"], "fixed")
+        self.assertEqual(recorded["1"]["type"], "Bug")
+        self.assertTrue(recorded["1"]["has_suggested_code"])
+        self.assertFalse(recorded["2"]["has_suggested_code"])
+        self.assertEqual(recorded["1"]["round"], 1)
+
+    def test_disputed_and_needs_info_are_recorded_verbatim(self) -> None:
+        findings = [Finding(id=1, severity="High", ftype="Bug", title="claimed bug")]
+        agent = StubAgent(scripts={7: {"fix_result": AgentResult(
+            changed_files=["pulse/digest.py"], committed=True,
+            dispositions={"1": "disputed"})}})
+        runner, _ = self._fix_run(findings)
+        runner.agent = agent
+        runner.tick()
+        self.assertEqual(_state(self.evidence)["dispositions"]["1"]["disposition"], "disputed")
+
+
+class TriageOrderTests(unittest.TestCase):
+    """R8: findings the reviewer already wrote code for are examined first."""
+
+    def test_suggested_code_comes_first_and_order_is_stable(self) -> None:
+        plain_high = Finding(id=1, severity="High", ftype="Bug", title="prose")
+        coded_medium = Finding(id=2, severity="Medium", ftype="Bug", title="coded",
+                               suggested_code="x = 1")
+        plain_low = Finding(id=3, severity="Low", ftype="Style", title="nit")
+        ordered = triage_order([plain_high, coded_medium, plain_low])
+        self.assertEqual([f.id for f in ordered], [2, 1, 3])
+
+    def test_order_never_changes_what_blocks(self) -> None:
+        from factory.runner.gates import open_blockers
+        findings = [
+            Finding(id=1, severity="High", ftype="Bug", title="prose"),
+            Finding(id=2, severity="High", ftype="Bug", title="coded", suggested_code="y"),
+        ]
+        self.assertEqual(
+            sorted(f.id for f in open_blockers(findings)),
+            sorted(f.id for f in open_blockers(triage_order(findings))),
+        )
+
+    def test_finding_payload_keeps_the_reviewers_code(self) -> None:
+        f = Finding(id=1, severity="High", ftype="Bug", title="t",
+                    body="b", suggested_code="return None")
+        payload = Runner._finding_payload(f)
+        self.assertEqual(payload["suggested_code"], "return None")
+        self.assertEqual(payload["id"], 1)
+
+
+class PromptShaTests(unittest.TestCase):
+    """R10-lite helpers, tested without a real CLI."""
+
+    def test_prompt_sha_is_stable_and_content_sensitive(self) -> None:
+        from factory.runner.agent import prompt_sha
+        self.assertEqual(prompt_sha("abc"), prompt_sha("abc"))
+        self.assertNotEqual(prompt_sha("abc"), prompt_sha("abd"))
+        self.assertRegex(prompt_sha("abc"), r"^[0-9a-f]{16}$")
+
+    def test_agent_version_reads_the_first_line(self) -> None:
+        from factory.runner.agent import agent_version
+
+        class Proc:
+            returncode = 0
+            stdout = "2.1.334 (Claude Code)\nextra line\n"
+            stderr = ""
+
+        self.assertEqual(agent_version(run=lambda *a, **k: Proc()), "2.1.334 (Claude Code)")
+
+    def test_agent_version_degrades_to_unknown_and_never_raises(self) -> None:
+        from factory.runner.agent import agent_version
+
+        def boom(*_a, **_k):
+            raise FileNotFoundError("claude")
+
+        self.assertEqual(agent_version(run=boom), "unknown")
+
+        class Bad:
+            returncode = 2
+            stdout = ""
+            stderr = "no such option"
+
+        self.assertEqual(agent_version(run=lambda *a, **k: Bad()), "unknown")
+
+
 class PreflightTests(unittest.TestCase):
     """F2: a misconfigured live run fails in seconds, not after an hour."""
 
@@ -645,6 +866,17 @@ class PreflightTests(unittest.TestCase):
         problems = preflight("", self.ENV, self._which(self.TOOLS))
         self.assertEqual(len(problems), 1)
         self.assertIn("FOUNDRY_REPO", problems[0])
+
+
+class AgentModelPinTests(unittest.TestCase):
+    """The model is an input to every run, so it is pinned and testable."""
+
+    def test_env_pins_the_model(self) -> None:
+        self.assertEqual(agent_model({"FOUNDRY_AGENT_MODEL": "sonnet"}), "sonnet")
+
+    def test_unset_or_empty_falls_back_to_the_cli_default(self) -> None:
+        self.assertIsNone(agent_model({}))
+        self.assertIsNone(agent_model({"FOUNDRY_AGENT_MODEL": ""}))
 
 
 class SweepTests(RunnerHarness):

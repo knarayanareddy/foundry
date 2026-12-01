@@ -7,9 +7,19 @@ everything after is the factory's job.
 
 - `gh` CLI installed and authenticated (`gh auth login`)
 - Python ≥ 3.11, git, make
-- Qodo app/review bot able to review PRs on your GitHub (already working, per owner)
-- A coding agent for **real** runs (Claude Code CLI auth or `ANTHROPIC_API_KEY`);
-  until then, use `simulate` for evidence and the real forge for ops commands
+- A reviewer bot that actually reviews *this* repo. Check before relying on one:
+  `gh api repos/<you>/foundry/pulls/<n>/reviews` after a PR — not the PR page.
+  CodeRabbit's free tier **skips repos with fewer than 10 stars** (it answers
+  with a comment, not a review), and an app being installed on your account is
+  not evidence it reviews this repo.
+- A coding agent for **real** runs, installed *and* authorised:
+  `npm install -g @anthropic-ai/claude-code@2.1.334` (pinned — the workflow's
+  `Install the agent CLI` step does this for CI), then
+  `gh secret set AGENT_API_KEY --repo <you>/foundry` with an
+  `ANTHROPIC_API_KEY`. Pin the model too via the `FOUNDRY_AGENT_MODEL`
+  repository variable; unset means "whatever the CLI defaults to", which is
+  fine for a first run and not fine for a re-run you want to compare.
+  Until then, use `simulate` for evidence and the real forge for ops commands
 
 ## 1. Create the repo and push
 
@@ -42,14 +52,35 @@ script prints the manual-clicks fallback (`governance.md` §5 is the checklist).
 `ready-for-agent` — that label is the only thing that starts work (owner-only
 admission is enforced in the workflow *and* in the runner).
 
-## 3. Qodo wiring check
+## 3. Reviewer wiring check
 
-The runner reads reviews via `gh api repos/<repo>/pulls/<n>/reviews` and parses
-Qodo review bodies (`factory/runner/qodo.py`, fixture-tested). The **first live
-review** is the real contract test: if Qodo's shape differs from the fixtures,
-the review comes back `failed` with the raw shape in the escalation — that is
-the designed behavior (never guess). Fix path: add the shape as a fixture in
-`factory/runner/test/test_qodo.py`, extend the parser, re-run, re-label.
+A review verdict is only as good as the endpoint it came from. The runner reads
+three payloads — `/pulls/<n>/reviews`, `/pulls/<n>/comments` (inline), and
+`/issues/<n>/comments` — and hands them to `factory/runner/reviews.py`, which
+picks the first adapter with a verdict for the *pushed* head SHA:
+
+| Bot | Where its verdict lives | Verdict |
+|---|---|---|
+| Qodo | review body + inline comments | findings parsed (`qodo.py`) |
+| Codex | issue comment with `<!-- codex-review-state:v1 … -->` | state block, bound to `commit_sha` |
+| CodeRabbit | issue comment | skip notice → `skipped` (never a pass) |
+| Devin | check run only | no verdict — contributes nothing |
+
+Two consequences worth internalising, both learned live on 2026-12-01:
+
+- **Bots comment, they do not "review".** On this repo
+  `/pulls/<n>/reviews` and `/pulls/<n>/comments` are *empty* while the bots'
+  output sits in `/issues/<n>/comments`. Reading only the review endpoints finds
+  nothing and every run escalates "no completed review" forever.
+- **Silence is not approval.** Skip notice, in-flight state, stale SHA, an
+  unparseable body — all come back `skipped`/`pending`/`failed`, never
+  `completed` with zero findings (R-008).
+
+The **first live review** is the real contract test: if a bot's shape differs
+from the fixtures, the review comes back `failed` with the raw shape in the
+escalation — designed behavior (never guess). Fix path: add the shape as a
+fixture in `factory/runner/test/test_reviews.py`, extend the adapter, re-run,
+re-label.
 
 ## 4. First run
 
