@@ -40,6 +40,32 @@ an agent writing *code* the gates must catch, which is why those gates verify
 artifacts — the branch diff, head movement, checks, sealed acceptance — and
 never take the agent's word for what it changed (see rule R-004).
 
+## 2b. Escalation tiers: Silent / Logged / Confirmed / Blocked (R15)
+
+The sections above say *what* is enforced; this one says what it **costs an
+action to happen**, in the vocabulary reviewers and security folk already read
+(the four-tier mapping is C4's recommendation in the research sweep). Every tier
+is listed with the mechanism that actually implements it and how honest that
+mechanism is — a tier claimed but not built is the failure mode this section
+exists to prevent.
+
+| Tier | Meaning | In Foundry | Mechanism | Honest status |
+|---|---|---|---|---|
+| **Silent** | no side effect, no record needed | reads: the ticket, the repo, the playbook, a review payload | nothing to enforce; `gh` reads use the runner's token, never the agent's | ✅ structural (the agent has no token) |
+| **Logged** | a write that is recorded, reversible, and needs no approval | the agent's commits; the runner's pushes to `agent/issue-*`; labels and comments | `evidence/runs/<run>/run-log.md` + `state.json`; `check_push_target` refuses protected refs; **Rollback** in every PR body and fix-round comment (R16) | ✅ structural (push is runner-only; evidence is written before the push) |
+| **Confirmed** | an action that leaves the machine or spends real money | `checks_command` execution, `npm install` of the pinned CLI, the agent's model calls, CI runs | the workflow states them explicitly; `timeout-minutes: 60`; `max_fix_rounds`; `admit()` cost/owner gate; the agent's deny list covers `curl`/`wget` | ⚠️ **partly policy.** Command shape is filtered, network egress is not blocked at the sandbox level. Advisory by design, and named as such |
+| **Blocked** | cannot happen, no matter what the model decides | push, merge, force-push to `main`, forge API writes, cloud/product credentials | credentials absent from the child env (`build_agent_env`), worktree git auth withheld (`git_credentials_withheld`), no merge method in code, rulesets server-side | ✅ structural for credentials/push/merge · ⚠️ ruleset is a **manual** step (§5) — until it exists, "blocked" rests on the code path alone |
+
+Read the table as a contract: **if a row's mechanism is removed, the tier
+downgrades and this table is wrong.** That is why each ✅ has an adoption test
+(`test_agent_credentials.py` for Silent/Blocked, `test_gates.py` +
+`test_runner.py` for Logged, `test_runner.py` for the Confirmed limits) and why
+the two ⚠️ rows stay visible instead of being tidied away. The Confirmed tier is
+the interesting one: it is the only place where "the factory decides" is
+replaced by "a human configured it in advance", and pretending otherwise —
+claiming a sandbox we do not run — would be exactly the kind of overstatement
+this document is meant to make impossible.
+
 ## 3. Guarded paths require human review even when the quality gate is met
 
 | Path | Why guarded |

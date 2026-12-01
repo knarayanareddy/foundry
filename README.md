@@ -59,7 +59,7 @@ Real-forge operation (GitHub + an agent CLI) is wired but gated behind the
 Owner opens a template-conform ticket → labels `ready-for-agent` → runner claims it
 (one lock at a time) → Wisdom investigation (stops and asks on ≥2 design questions) →
 implement on `agent/issue-N-…` (red test first) → local checks → push + PR →
-Qodo review rounds (≤2 fix rounds, stall-detected) → `agent-done` **or**
+review rounds (≤2 fix rounds, stall-detected, dispositions logged) → `agent-done` **or**
 `agent-needs-help`. A human reads the evidence and merges. Full pipeline:
 `docs/factory/pipeline.md`.
 
@@ -72,12 +72,14 @@ KPIs, synthetic monitoring, learning loop, mined rules, spec layer, status page
 (Stage 2); govern & ship prepared — approval workflow + guard protocol, deploy
 plan (Stage 3); Stage 4A hardening (from the `factory-research` sweep):
 injection red-team **invariance fixtures** (gate outcomes depend on artifacts,
-never prose) and **sealed-envelope acceptance checks** (GATE 3c — owner-written
-checks the agent never sees). Each stage is compared against state-of-the-art
-practice in `docs/factory/comparisons/` before the next starts. What remains
-needs a live repo and agent credentials: first factory-delivered PR
-(`docs/factory/runbook.md`), first real Qodo review-shape validation, approval
-experiment, Arnica scan, Vercel deploy. The honest gap list lives in
+never prose), **sealed-envelope acceptance checks** (GATE 3c — owner-written
+checks the agent never sees), **review triage + disposition mining** (R8),
+**tiered-gate vocabulary** (R15), **rollback transparency on every push** (R16)
+and **per-run agent/prompt provenance** (R10-lite). Each stage is compared
+against state-of-the-art practice in `docs/factory/comparisons/` before the next
+starts. What remains needs a live repo and a real reviewer: first
+factory-delivered PR (`docs/factory/runbook.md`), first live review-shape
+validation, approval experiment, Arnica scan, Vercel deploy. The honest gap list lives in
 `deliveries/2026-12-01-foundation.md`.
 
 ## License

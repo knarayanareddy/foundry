@@ -46,6 +46,7 @@ _FINDING_BOLD = re.compile(
 )
 _KNOWN_TYPES = ("bug", "rule violation", "requirement gap", "security",
                 "performance", "style", "typo", "potential issue")
+_FENCED_CODE = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
 _FILE_LINE = re.compile(r"(?:file|path)\s*[:：]\s*`?([^\s`]+)`?(?:[,:]\s*line\s*`?(\d+)`?)?",
                         re.IGNORECASE)
 _REVIEW_MARKERS = ("review", "finding", "issue", "severity", "problem", "suggestion")
@@ -140,6 +141,17 @@ def _classify_type(segment: str) -> str:
     return "Potential issue"
 
 
+def _suggested_code(text: str) -> str:
+    """First fenced code block in a finding, or "" (R8 suggested-code signal).
+
+    Only a fenced block counts: inline backticks are usually identifiers, and
+    guessing that `foo.py` is a proposed fix would inflate the very signal this
+    exists to measure. Truncated because the fix prompt carries it verbatim.
+    """
+    m = _FENCED_CODE.search(text or "")
+    return (m.group(1).strip()[:1200] if m else "")
+
+
 def _finding(fid: int, severity: str, ftype: str, title: str,
              full_text: str, start: int) -> Finding:
     """Extract the finding's body + file/line reference from the text after its heading."""
@@ -152,7 +164,7 @@ def _finding(fid: int, severity: str, ftype: str, title: str,
         loc = f"{m.group(1)}" + (f":{m.group(2)}" if m.group(2) else "")
         body = f"[{loc}] {body}".strip()
     return Finding(id=fid, severity=severity, ftype=ftype, title=title[:120],
-                   body=body[:600])
+                   body=body[:600], suggested_code=_suggested_code(body))
 
 
 def _reviewer_login(r: dict) -> str:
@@ -209,6 +221,7 @@ def parse_inline_comments(comments: list[dict], head_sha: str) -> ParseOutcome:
             id=len(findings) + 1, severity=severity, ftype=ftype,
             title=(title or first_line)[:120],
             body=(f"[{loc}] {body}" if loc else body)[:600],
+            suggested_code=_suggested_code(body),
         ))
     notes = ""
     if findings:

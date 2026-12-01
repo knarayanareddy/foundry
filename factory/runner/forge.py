@@ -31,6 +31,10 @@ class Finding:
     title: str
     body: str = ""
     disposition: str | None = None  # fixed | disputed | needs-info | None
+    #: Inline code the reviewer proposed. Populated only when the review actually
+    #: carried it (R8): the strongest single predictor that a finding is
+    #: resolvable, and the reason `resolve-findings.md` triages it first.
+    suggested_code: str = ""
 
 
 @dataclass

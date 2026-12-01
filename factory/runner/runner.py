@@ -120,6 +120,37 @@ def redact(text: str) -> str:
     return text
 
 
+def triage_order(findings: list[Finding]) -> list[Finding]:
+    """R8: findings that carry proposed code first, then the rest, stable.
+
+    The published predictor is blunt but usable: a finding with inline suggested
+    code is the one most likely to be both real and cheaply fixable (B1, 31k
+    review pairs). Ordering is a *nudge*, never a gate — a finding without code
+    still blocks the same as before, it just gets examined after the ones the
+    reviewer already worked out. Stable within each group so a re-review's
+    ordering stays comparable to the previous round's.
+    """
+    return sorted(findings, key=lambda f: 0 if getattr(f, "suggested_code", "") else 1)
+
+
+def rollback_note(head_sha: str, changed: list[str], branch: str = "") -> str:
+    """What this push changed and how to undo it (R16, rollback transparency).
+
+    Pure and unit-tested so every push can carry it without the agent having to
+    remember: trust compounds when a reviewer can undo a change *without*
+    reading the diff first. Nothing here is merged by the factory, so the
+    honest first line is that closing the PR reverts everything; the commit
+    revert is for the case where a bad change already landed.
+    """
+    files = ", ".join(f"`{f}`" for f in changed) if changed else "(no file changes reported)"
+    target = f" on `{branch}`" if branch else ""
+    return (
+        f"**Rollback:** close this PR unmerged to drop the whole change. "
+        f"To undo just this push, `git revert --no-edit {head_sha}`{target}. "
+        f"Files in this push: {files}."
+    )
+
+
 @dataclass
 class RunnerConfig:
     owner: str
@@ -256,6 +287,40 @@ class Runner:
     # ------------------------------------------------------------------
     # checks (local verification before push)
     # ------------------------------------------------------------------
+    @staticmethod
+    def _finding_payload(f: Finding) -> dict:
+        """One finding as the fix prompt sees it (R8: keep the reviewer's code)."""
+        return {"id": f.id, "severity": f.severity, "type": f.ftype,
+                "title": f.title, "body": f.body,
+                "suggested_code": getattr(f, "suggested_code", "")}
+
+    def _record_dispositions(self, log: RunLog, findings: list[Finding],
+                             round_number: int) -> None:
+        """R8: the disposition log rule mining reads.
+
+        A disposition that only exists in a run-log sentence is not data — the
+        weekly cycle cannot count "how often did we dispute a functional-defect
+        claim and turn out right?" from prose. So each finding's disposition is
+        written to `state.json` with enough context to be mined: type, severity,
+        whether the reviewer supplied code, and the round it was decided in.
+        Re-decided findings keep only the latest verdict (the disposition is
+        about what we now believe, not the history of our beliefs).
+        """
+        recorded = dict(log.state.get("dispositions") or {})
+        for f in findings:
+            if not f.disposition:
+                continue
+            recorded[str(f.id)] = {
+                "disposition": f.disposition,
+                "type": f.ftype,
+                "severity": f.severity,
+                "has_suggested_code": bool(getattr(f, "suggested_code", "")),
+                "round": round_number,
+                "title": f.title[:120],
+            }
+        if recorded:
+            log.record("dispositions", recorded)
+
     def _run_checks(self) -> tuple[bool, str]:
         if self.config.check_runner is not None:
             return self.config.check_runner()
@@ -374,7 +439,7 @@ class Runner:
 
         # GATE 1 — wisdom investigation
         wisdom = self.agent.wisdom(ticket.body, ticket.number)
-        self._log_telemetry(log, wisdom)
+        self._log_telemetry(log, wisdom, "wisdom")
         log.line("investigate", f"open questions: {len(wisdom.open_questions)}")
         if len(wisdom.open_questions) >= self.policy.wisdom_max_open_questions:
             questions = "\n".join(f"- {q}" for q in wisdom.open_questions)
@@ -392,7 +457,7 @@ class Runner:
             checkout(br)
         result = self.agent.implement(ticket.body, ticket.number,
                                       context=f"branch {br}; base {base_sha}")
-        self._log_telemetry(log, result)
+        self._log_telemetry(log, result, "build")
         if not result.committed:
             reason = f"agent did not commit changes ({result.notes or 'no notes'})"
             self._finish(ticket, log, LABEL_NEEDS_HELP, reason)
@@ -495,6 +560,7 @@ class Runner:
             f"## Acceptance criteria\n{checklist}\n\n"
             f"## Changed files\n" + "\n".join(f"- `{f}`" for f in changed) + "\n\n"
             + guard_block +
+            f"## Rollback\n{rollback_note(head_sha, changed, br)}\n\n"
             f"## Factory evidence\n"
             f"- Run log: `evidence/runs/` (this run)\n"
             f"- Head commit: `{head_sha}`\n\n"
@@ -528,17 +594,19 @@ class Runner:
 
             review = self.forge.review_for(pr.number, head_sha)
             if review is None or review.status == "pending":
-                reason = f"no completed Qodo review for head {head_sha}; state recorded, not guessed"
+                reason = (f"no completed review for head {head_sha} (any bot: Qodo, Codex, "
+                          f"CodeRabbit); state recorded, not guessed")
                 self._finish(ticket, log, LABEL_NEEDS_HELP, reason)
                 return LABEL_NEEDS_HELP
             if review.status == "skipped":
-                reason = (f"Qodo SKIPPED the review (trivial-PR policy) — a skipped review "
+                detail = f" ({review.notes[:200]})" if review.notes else ""
+                reason = (f"The reviewer SKIPPED this PR{detail} — a skipped review "
                           f"cannot pass the gate or be auto-approved; a human decides")
                 self._finish(ticket, log, LABEL_NEEDS_HELP, reason)
                 return LABEL_NEEDS_HELP
             if review.status in ("timeout", "failed"):
                 detail = f" — {review.notes[:300]}" if review.notes else ""
-                reason = (f"Qodo review {review.status} on {head_sha}{detail}; "
+                reason = (f"Review {review.status} on {head_sha}{detail}; "
                           f"recorded, not retried silently")
                 self._finish(ticket, log, LABEL_NEEDS_HELP, reason)
                 return LABEL_NEEDS_HELP
@@ -579,16 +647,16 @@ class Runner:
             rounds += 1
             fix = self.agent.fix_round(
                 ticket.body, ticket.number,
-                findings=[{"id": f.id, "severity": f.severity, "type": f.ftype,
-                           "title": f.title, "body": f.body} for f in blockers],
+                findings=[self._finding_payload(f) for f in triage_order(blockers)],
             )
-            self._log_telemetry(log, fix)
+            self._log_telemetry(log, fix, f"fix_round_{rounds}")
             for fid, disposition in fix.dispositions.items():
                 for f in findings:
                     if str(f.id) == fid:
                         f.disposition = disposition
                         if disposition in ("fixed", "disputed"):
                             resolved_ids.add(f.id)
+            self._record_dispositions(log, findings, rounds)
             if is_stall(fix.changed_files):
                 reason = (f"fix round {rounds} produced no diff — loop stalled. Escalating "
                           f"instead of burning rounds.")
@@ -637,7 +705,8 @@ class Runner:
             self.forge.comment(
                 ticket.number,
                 f"🏭 **Foundry fix round {rounds}/{self.policy.max_fix_rounds}** checked at "
-                f"`{head_sha}`. Rounds and dispositions are recorded per commit in the run log.",
+                f"`{head_sha}`. Rounds and dispositions are recorded per commit in the run log.\n\n"
+                + rollback_note(head_sha, changed, pr.branch),
             )
             log.record("head_sha", head_sha)
 
@@ -673,12 +742,40 @@ class Runner:
     # ------------------------------------------------------------------
     # telemetry (cost/model observability — frontier gap #5)
     # ------------------------------------------------------------------
-    def _log_telemetry(self, log: RunLog, result: AgentResult) -> None:
+    def _log_telemetry(self, log: RunLog, result: AgentResult, stage: str = "") -> None:
         usage = getattr(result, "usage", None)
         if usage:
             clean = redact(json.dumps(usage, sort_keys=True, default=str))
             log.line("telemetry", clean)
             log.record("telemetry", usage)
+        self._record_provenance(log, stage, result)
+
+    def _record_provenance(self, log: RunLog, stage: str, result: AgentResult) -> None:
+        """R10-lite: bind the evidence to the exact agent build and prompt text.
+
+        `state.json` is what a later KPI pass or a lessons mining pass reads, so
+        "which prompt produced this outcome?" has to be answerable from the
+        artifact alone — not by reconstructing the ticket at that time. A stage
+        with no digest records nothing rather than an empty string, so a missing
+        value is visibly missing.
+        """
+        version = str(getattr(result, "agent_version", "") or "unknown")
+        model = str((getattr(result, "usage", None) or {}).get("model") or "")
+        agent = dict(log.state.get("agent") or {})
+        agent["version"] = version
+        if model:
+            agent["model"] = model
+        log.record("agent", agent)
+        sha = str(getattr(result, "prompt_sha", "") or "")
+        if sha:
+            prompts = dict(log.state.get("prompts") or {})
+            prompts[stage or "unknown"] = sha
+            log.record("prompts", prompts)
+        # Also a log line, not just state: in Actions the workspace is ephemeral
+        # and the run-log mirror on the ticket is the durable copy (§4b). A
+        # provenance record that evaporates with the job cannot attribute anything.
+        log.line("provenance", f"{stage or 'unknown'}: agent={version} "
+                               f"prompt_sha={sha or 'not-reported'}")
 
     # ------------------------------------------------------------------
     # resume (cold-start safety)
@@ -729,7 +826,7 @@ class _ReviewHookForge(StubForge):
 
     def __init__(self) -> None:
         super().__init__()
-        # Fix rounds advance the head; model Qodo reviewing the current head.
+        # Fix rounds advance the head; model the reviewer re-reviewing the current head.
         self.rekey_reviews = True
 
     def create_pr(self, branch, title, body, head_sha):
