@@ -1,0 +1,34 @@
+{
+  "base_sha": "sha-main-0",
+  "branch": "agent/issue-7-digest-blockers-first-ordering",
+  "changed_files": [
+    "pulse/digest.py",
+    "tests/test_digest.py"
+  ],
+  "head_sha": "sha-2",
+  "outcome": "agent-done",
+  "pr": 100,
+  "run_id": "run-issue-7-20261201-231025",
+  "stages": {
+    "build": "2026-12-01T23:10:25+00:00",
+    "checks": "2026-12-01T23:10:25+00:00",
+    "ci": "2026-12-01T23:10:25+00:00",
+    "claim": "2026-12-01T23:10:25+00:00",
+    "finish": "2026-12-01T23:10:25+00:00",
+    "fix_round_1": "2026-12-01T23:10:25+00:00",
+    "investigate": "2026-12-01T23:10:25+00:00",
+    "pr": "2026-12-01T23:10:25+00:00",
+    "review": "2026-12-01T23:10:25+00:00",
+    "sealed": "2026-12-01T23:10:25+00:00",
+    "telemetry": "2026-12-01T23:10:25+00:00"
+  },
+  "started_at": "2026-12-01T23:10:25+00:00",
+  "telemetry": {
+    "cost_usd": 0.018,
+    "duration_sec": 42.0,
+    "input_tokens": 1200,
+    "model": "simulated",
+    "output_tokens": 340
+  },
+  "ticket": 7
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "python3 scripts/status_page.py",
+  "outputDirectory": "evidence/final",
+  "cleanUrls": true,
+  "trailingSlash": false
+}

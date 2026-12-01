@@ -1,0 +1,28 @@
+# Mined rules (the learn-loop's output format)
+
+A rule here is **adopted** only when it names an enforcement location with a
+test. Prose rules without enforcement are wishes — the weekly cycle in
+`docs/factory/learning.md` step 3 forces adopt-or-drop.
+
+## Rule file format
+
+```markdown
+# R-NNN — <one-line rule>
+- **Source:** lesson #N (docs/factory/lessons.md), date
+- **Rule:** <the durable statement — what the factory must always do / never do>
+- **Enforcement:** <file + mechanism: gate policy, runner check, CI lint, playbook step>
+- **Adoption test:** <the test that fails if the rule is violated or removed>
+- **Status:** adopted | candidate | pruned (<reason>)
+- **Review:** <date of last weekly-cycle review>
+```
+
+## Active rules
+
+| Id | Rule | Enforcement | Status |
+|---|---|---|---|
+| R-001 | Empty input never crashes a digest | `pulse/digest.py` + tests | adopted |
+| R-002 | Agent commit claims verified by head movement | runner build + fix rounds | adopted |
+| R-003 | Deny-lists are the tool boundary (allow-lists leak) | agent deny-list + tests | adopted |
+
+Adding a rule: copy the format above, file as `R-NNN-<slug>.md`, add a row
+here. Pruning: move to `archive/` with the reason in the file.

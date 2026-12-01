@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Lint GitHub workflows: least-privilege permissions, no pull_request_target,
+# no secret echoing. (--strict additionally demands SHA-pinned actions — Stage 1.)
+set -u
+fail=0
+STRICT=0; [ "${1:-}" = "--strict" ] && STRICT=1
+for wf in .github/workflows/*.yml; do
+  [ -e "$wf" ] || continue
+  grep -q '^permissions:' "$wf" || { echo "$wf: missing explicit permissions block"; fail=1; }
+  grep -q 'pull_request_target' "$wf" && { echo "$wf: uses pull_request_target (forbidden)"; fail=1; }
+  grep -qE 'secrets\..*(echo|print)' "$wf" && { echo "$wf: possible secret echo"; fail=1; }
+  if [ "$STRICT" = 1 ]; then
+    grep -E 'uses: .+@v[0-9]' "$wf" | grep -v '#' && { echo "$wf: unpinned action (tag, not SHA)"; fail=1; }
+    # every `uses:` must be a full 40-hex SHA (optionally with a version comment)
+    grep -E '^[[:space:]]*-?[[:space:]]*uses:' "$wf" | grep -vE 'uses: [^@]+@[0-9a-f]{40}( |$|#)' \
+      && { echo "$wf: uses: line is not SHA-pinned (40 hex chars)"; fail=1; }
+  fi
+done
+if [ "$fail" -ne 0 ]; then echo "check-workflows: failures above"; exit 1; fi
+echo "check-workflows: ok$([ "$STRICT" = 1 ] && echo ' (strict)')"
