@@ -23,6 +23,8 @@ test. Prose rules without enforcement are wishes — the weekly cycle in
 | R-001 | Empty input never crashes a digest | `pulse/digest.py` + tests | adopted |
 | R-002 | Agent commit claims verified by head movement | runner build + fix rounds | adopted |
 | R-003 | Deny-lists are the tool boundary (allow-lists leak) | agent deny-list + tests | adopted |
+| R-004 | The branch diff outranks the agent's change report | runner `_observed_changes` + scope gate | adopted |
+| R-005 | The agent process holds no forge credentials | `build_agent_env` + `git_credentials_withheld` | adopted |
 
 Adding a rule: copy the format above, file as `R-NNN-<slug>.md`, add a row
 here. Pruning: move to `archive/` with the reason in the file.

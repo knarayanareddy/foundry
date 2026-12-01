@@ -172,6 +172,23 @@ class Runner:
                 return f"ticket #{ticket.number} is missing the required '{section}' section"
         return None
 
+    def _observed_changes(self, base_sha: str,
+                          reported: list[str]) -> tuple[list[str], list[str]]:
+        """The branch diff against what the agent says it touched.
+
+        `changed_files` in the result contract is agent output, not evidence. A
+        scope gate that trusted it could be walked around by simply omitting the
+        out-of-scope file from the report, so the diff is authoritative here and
+        the claim is only additive. Returns `(union, unclaimed)`, where
+        `unclaimed` are files the diff contains that the agent never reported —
+        a disagreement worth stopping on, because a human reads the PR's
+        changed-files list and has to be able to trust it.
+        """
+        observed = [f for f in self.git.changed_files(base_sha) if f]
+        union = sorted(set(observed) | set(reported or []))
+        unclaimed = sorted(set(observed) - set(reported or []))
+        return union, unclaimed
+
     def _allowed_files(self, ticket: Ticket) -> list[str] | None:
         if ALLOWED_FILES_SECTION.lower() not in ticket.body.lower():
             return None
@@ -327,15 +344,30 @@ class Runner:
             reason = f"agent did not commit changes ({result.notes or 'no notes'})"
             self._finish(ticket, log, LABEL_NEEDS_HELP, reason)
             return LABEL_NEEDS_HELP
-        changed = result.changed_files or (self.git.changed_files(base_sha) if hasattr(self.git, "changed_files") else [])
+        # The scope gate reads the BRANCH, not the agent's report (F1: a
+        # self-reported file list is how an out-of-scope edit hides).
+        try:
+            changed, unclaimed = self._observed_changes(base_sha, result.changed_files)
+        except (GitError, OSError) as exc:
+            reason = (f"could not verify the changed-file set against base {base_sha} "
+                      f"({exc}); the scope gate cannot run, so nothing was pushed.")
+            self._finish(ticket, log, LABEL_NEEDS_HELP, reason)
+            return LABEL_NEEDS_HELP
         allowed = self._allowed_files(ticket)
         if allowed is not None:
             outside = [f for f in changed if not any(fnmatch(f, pat) for pat in allowed)]
             if outside:
-                reason = (f"scope violation: agent touched {outside} but the ticket allows "
-                          f"only {allowed}. Run stopped; nothing was pushed.")
+                reason = (f"scope violation: the branch touched {outside} but the ticket "
+                          f"allows only {allowed}. Run stopped; nothing was pushed.")
                 self._finish(ticket, log, LABEL_NEEDS_HELP, reason)
                 return LABEL_NEEDS_HELP
+        if unclaimed:
+            reason = (f"change report does not match the branch: {unclaimed} changed but "
+                      f"the agent did not list them in `changed_files` (branch diff: "
+                      f"{changed}). An understated report is not reviewable evidence; "
+                      f"nothing was pushed.")
+            self._finish(ticket, log, LABEL_NEEDS_HELP, reason)
+            return LABEL_NEEDS_HELP
         # GATE 2 verification — materialize/verify the agent's commit claim.
         # SimGit records the stub agent's commit (it has no git access);
         # RealGit does not — there the agent already committed in the
@@ -500,8 +532,15 @@ class Runner:
                           f"uncommitted work is not evidence. Stopping for a human.")
                 self._finish(ticket, log, LABEL_NEEDS_HELP, reason)
                 return LABEL_NEEDS_HELP
-            changed = fix.changed_files
+            # Same rule as the build gate: the diff is what a reviewer will
+            # eventually see. A fix round reports only its own delta, so the
+            # union is used for an honest log; an unreadable diff degrades to
+            # the report here rather than blocking a run that already pushed.
             prev_head = head_sha
+            try:
+                changed, _ = self._observed_changes(prev_head, fix.changed_files)
+            except (GitError, OSError):
+                changed = list(fix.changed_files)
             record = getattr(self.git, "record_agent_commit", None)
             if record is not None:
                 record(pr.branch, changed,

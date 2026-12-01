@@ -220,6 +220,74 @@ class ScopeAndBuildTests(RunnerHarness):
         self.assertEqual(git.pushes, [])
         self.assertIn("scope violation", forge.comments[7][-1])
 
+    class _DiffAwareGit(SimGit):
+        """A git adapter that knows the branch's real file set (what RealGit's
+        `git diff --name-only` would report), independent of agent claims."""
+
+        touched: tuple[str, ...] = ()
+
+        def create_branch(self, name, from_ref):
+            super().create_branch(name, from_ref)
+            self.touch(name, list(self.touched))
+
+    def _diff_aware(self, files):
+        return type("DiffAwareGit", (self._DiffAwareGit,), {"touched": tuple(files)})()
+
+    def test_under_reported_diff_cannot_hide_an_out_of_scope_edit(self) -> None:
+        """The agent edits a guarded path but reports only allowed files — the
+        diff wins, so the scope gate fires on the file the report omitted."""
+        forge = StubForge()
+        self.seed(forge)
+        git = self._diff_aware(["factory/runner/runner.py"])
+        agent = StubAgent(scripts={7: {"implement_result": AgentResult(
+            changed_files=["pulse/digest.py"], committed=True)}})
+        runner, git, _ = self.make_runner(forge, git=git, agent=agent)
+        self.assertEqual(runner.tick(), LABEL_NEEDS_HELP)
+        self.assertEqual(git.pushes, [])
+        self.assertFalse(forge.prs)
+        self.assertIn("scope violation", forge.comments[7][-1])
+        self.assertIn("factory/runner/runner.py", forge.comments[7][-1])
+
+    def test_unreported_in_scope_change_is_a_claim_mismatch(self) -> None:
+        """A report that understates the diff is not reviewable evidence, even
+        when every observed file happens to be allowed."""
+        forge = StubForge()
+        self.seed(forge)
+        git = self._diff_aware(["tests/test_digest.py"])
+        agent = StubAgent(scripts={7: {"implement_result": AgentResult(
+            changed_files=["pulse/digest.py"], committed=True)}})
+        runner, git, _ = self.make_runner(forge, git=git, agent=agent)
+        self.assertEqual(runner.tick(), LABEL_NEEDS_HELP)
+        self.assertEqual(git.pushes, [])
+        self.assertFalse(forge.prs)
+        self.assertIn("change report does not match", forge.comments[7][-1])
+        self.assertIn("tests/test_digest.py", forge.comments[7][-1])
+
+    def test_unverifiable_diff_fails_closed(self) -> None:
+        class BlindGit(SimGit):
+            def changed_files(self, base_sha):
+                raise GitError("simulated: no diff available")
+
+        forge = StubForge()
+        self.seed(forge)
+        runner, git, _ = self.make_runner(forge, git=BlindGit())
+        self.assertEqual(runner.tick(), LABEL_NEEDS_HELP)
+        self.assertEqual(git.pushes, [])
+        self.assertIn("could not verify", forge.comments[7][-1])
+
+    def test_pr_changed_files_list_comes_from_the_branch(self) -> None:
+        """The reviewer-facing list is the union, not the agent's claim."""
+        forge = self.clean_review_hook()
+        self.seed(forge)
+        git = self._diff_aware(["tests/test_digest.py"])
+        agent = StubAgent(scripts={7: {"implement_result": AgentResult(
+            changed_files=["pulse/digest.py", "tests/test_digest.py"], committed=True)}})
+        runner, _, _ = self.make_runner(forge, git=git, agent=agent)
+        self.assertEqual(runner.tick(), LABEL_DONE)
+        pr = next(iter(forge.prs.values()))
+        self.assertIn("`pulse/digest.py`", pr.body)
+        self.assertIn("`tests/test_digest.py`", pr.body)
+
     def test_allowed_files_support_globs(self) -> None:
         glob_body = CONFORMING_BODY + "\n## Allowed files\n- pulse/*.py\n- tests/*.py\n"
         forge = self.clean_review_hook()

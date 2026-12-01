@@ -3,6 +3,9 @@
 **Reviewed:** 2026-12-01 · **Source:** Google Drive file `16AIdTu4d02RIsbw4583qaVRG-UPUqyiY` (ZIP, 706 KB, 148 files)
 **Subject:** *Foundry* — a repo that is both a product (Pulse, a stdlib-only standup/digest tool) and the agent factory that builds it, plus a 37-doc planning package and a research sweep.
 
+> **Status (2026-12-01):** F1 and F3 are fixed in `c3aa387` — see
+> `deliveries/2026-12-01-scope-gate-and-agent-credentials.md`. F2, F4, F5, F6, F8 remain open.
+
 ---
 
 ## Verdict
@@ -231,9 +234,9 @@ Two notes, not bugs: (a) nothing mechanically prevents shipping with these still
 
 ### F13 — LOW — Two citation/consistency nits
 
-- `factory-research/02-research-evidence.md` §B1 says *"Functional-concern reviews rejected **more** than evolvability ones (35.1% vs 25.1%)"*. The paper reads the other way round — evolvability comments carry the higher invalidity/rejection rate while functional ones are accepted more. Looks like an inverted comparison; worth re-reading the table before it's published.
+- the research sweep's evidence file (`factory-research`, section B1) says *"Functional-concern reviews rejected **more** than evolvability ones (35.1% vs 25.1%)"*. The paper reads the other way round — evolvability comments carry the higher invalidity/rejection rate while functional ones are accepted more. Looks like an inverted comparison; worth re-reading the table before it's published.
 - The doc's *"12 of 18 defenses broke at >90%"* is a stronger claim than the abstract's *"most achieve <50% mitigation"*; related, but not the same statistic.
-- `qodo-factory-hackathon/social-post-draft.md` says **"102 tests"**; the repo now has **118**. Update before posting (the draft claims numbers are current as of 2026-12-01).
+- the planning package's `social-post-draft` says **"102 tests"**; the repo now has **118**. Update before posting (the draft claims numbers are current as of 2026-12-01).
 
 ---
 
@@ -243,7 +246,7 @@ Every finding above sits on top of a more fundamental fact — **the pipeline ha
 
 But for the hackathon, the artefact that matters is *ticket → agent → PR → Qodo review → human merge*, and that path is currently blocked by F2 (permissions/token), F3 (agent not wired), and unvalidated by F4 (real review shapes). Until one real run exists, "push-ready and verified" is accurate about the *harness* and aspirational about the *factory*.
 
-Secondary: the package has **no per-day discussion submissions or links**. The 37 planning docs are *planning*; each `days/day-NN.md` asks for a public deliverable (post URL, screenshots, artifacts in `evidence/day-NN/`), and none of those exist in the repo. If submissions go in via GitHub Discussions, that trail isn't in this package.
+Secondary: the package has **no per-day discussion submissions or links**. The 37 planning docs are *planning*; each per-day planning file asks for a public deliverable (post URL, screenshots, artifacts in `evidence/day-NN/`), and none of those exist in the repo. If submissions go in via GitHub Discussions, that trail isn't in this package.
 
 ---
 

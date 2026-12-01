@@ -11,17 +11,34 @@ boundary that exists.
 
 ## 2. The agent can commit; it cannot push, merge, or call the forge API
 
-- The agent process gets a deny list (`factory/runner/agent.py::DEFAULT_DISALLOWED_TOOLS`):
-  `git push`, `gh pr merge`, `gh api`, force-push, `git reset`, `curl`, `wget`.
-  The deny list is the boundary — allow lists for shell tools are additive and
-  therefore leaky (vinculo's finding, encoded in our tests).
-- The runner is the only component that pushes, and only to
-  `agent/issue-<N>-<slug>` branches (`gitops.py::check_push_target` refuses
-  protected refs and malformed branch names).
-- **There is no merge method on Runner, and no merge step in any workflow.**
-  Merging is enforced human-only server-side via branch rulesets (see §5).
-  A bug or a prompt injection cannot change that, because it isn't in the same
-  trust domain.
+Three layers, weakest-to-strongest. The strongest is the *credential*, not the
+command filter — a filter only stops the command shapes someone thought of.
+
+1. **The agent has no authority to borrow.** `agent.py::build_agent_env()` hands
+   the child process an environment with every forge/VCS/cloud credential
+   removed (`GH_TOKEN`, `GITHUB_TOKEN`, `PULSE_API_TOKEN`, `AWS_*`, `VERCEL_*`, …)
+   while keeping the model provider key it cannot run without.
+   `git_credentials_withheld()` also strips the worktree's persisted
+   `http.<url>.extraheader` — what `actions/checkout` leaves in `.git/config` —
+   for the duration of the agent run, and restores it before the runner pushes.
+   This is the gap a deny list cannot close: `bash -c "gh pr merge 12"`,
+   `xargs`, and `python -c` all walk around prefix-matched `--disallowedTools`
+   rules.
+2. **A deny list for the listed shapes**
+   (`agent.py::DEFAULT_DISALLOWED_TOOLS`): `git push`, `gh pr merge`, `gh api`,
+   force-push, `git reset`, `curl`, `wget`. Deny-lists beat allow-lists for
+   shell tools (allow-lists are additive and therefore leaky — vinculo's
+   finding), but they are a second layer here, never the only one.
+3. **The runner is the only component that pushes**, and only to
+   `agent/issue-<N>-<slug>` branches (`gitops.py::check_push_target` refuses
+   protected refs and malformed branch names).
+
+**There is still no merge method on Runner, and no merge step in any workflow.**
+Merging is enforced human-only server-side via branch rulesets (see §5). With
+layer 1 in place the agent holds no forge authority at all; the residual risk is
+an agent writing *code* the gates must catch, which is why those gates verify
+artifacts — the branch diff, head movement, checks, sealed acceptance — and
+never take the agent's word for what it changed (see rule R-004).
 
 ## 3. Guarded paths require human review even when the quality gate is met
 
