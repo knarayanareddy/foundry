@@ -1,0 +1,12 @@
+{
+  "base_sha": "sha-main-0",
+  "outcome": "agent-needs-help",
+  "run_id": "run-issue-9-20261201-231025",
+  "stages": {
+    "claim": "2026-12-01T23:10:25+00:00",
+    "finish": "2026-12-01T23:10:25+00:00",
+    "investigate": "2026-12-01T23:10:25+00:00"
+  },
+  "started_at": "2026-12-01T23:10:25+00:00",
+  "ticket": 9
+}

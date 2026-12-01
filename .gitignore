@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+*.db
+*.sqlite3
+.env
+evidence/runs/*/state.json.lock
+.DS_Store
+
+# Local scratch: the Google Drive import this tree came from (never published)
+google_drive/

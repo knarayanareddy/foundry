@@ -1,0 +1,34 @@
+name: Feature / work for the factory
+description: Template-conform ticket (GATE 0 admission requires these sections)
+body:
+  - type: textarea
+    id: what-why
+    attributes:
+      label: What/Why
+      description: The problem, in the voice of the person who has it.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Checkable, behavior-level, one per line. Include an edge/failure case.
+      value: |
+        - [ ]
+        - [ ] (edge/failure case)
+    validations:
+      required: true
+  - type: textarea
+    id: must-not-break
+    attributes:
+      label: Must not break
+      description: Existing behaviors/contracts this change must preserve.
+    validations:
+      required: true
+  - type: textarea
+    id: allowed-files
+    attributes:
+      label: Allowed files (optional, recommended for scoped work)
+      description: Paths/globs the change may touch. Changes outside stop the run.
+    validations:
+      required: false

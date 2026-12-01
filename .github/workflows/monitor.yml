@@ -1,0 +1,29 @@
+name: monitor
+on:
+  schedule:
+    - cron: "0 6 * * 1"   # weekly, Monday morning
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: monitor
+  cancel-in-progress: true
+jobs:
+  synthetic-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      # Self-check boots an ephemeral Pulse; if PULSE_MONITOR_URL (repo var)
+      # points at a deployment, the same checks run against it instead.
+      - name: Synthetic checks
+        env:
+          PULSE_MONITOR_URL: ${{ vars.PULSE_MONITOR_URL }}
+          PULSE_API_TOKEN: ${{ secrets.PULSE_MONITOR_TOKEN }}
+        run: |
+          set -o pipefail   # a failed check fails the job (no second run)
+          python3 -m factory.monitor | tee monitor-out.txt
+          cat monitor-out.txt >> "$GITHUB_STEP_SUMMARY"

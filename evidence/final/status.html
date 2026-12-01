@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Foundry status</title><style>
+body{font-family:ui-sans-serif,system-ui,sans-serif;max-width:880px;margin:2rem auto;
+padding:0 1rem;color:#1a1a2e;background:#fafafa;line-height:1.5}
+h1{font-size:1.5rem;border-bottom:2px solid #16c79a;padding-bottom:.4rem}
+h2{font-size:1.1rem;margin-top:1.6rem}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{border:1px solid #ddd;padding:.35rem .6rem;text-align:left}
+th{background:#eef7f3}
+.ok{color:#0a7d4f;font-weight:600}.bad{color:#b3261e;font-weight:600}
+.card{background:#fff;border:1px solid #e3e3e3;border-radius:8px;padding:.8rem 1rem;
+margin:.6rem 0}
+code{background:#f0f0f0;padding:.1rem .3rem;border-radius:4px;font-size:.85em}
+footer{margin-top:2rem;font-size:.8rem;color:#777;border-top:1px solid #ddd;padding-top:.6rem}
+</style></head>
+<body>
+<h1>🏭 Foundry status</h1>
+<p>Generated <code>2026-12-01 22:41 UTC</code> — self-contained (inline CSS only), from
+<code>evidence/runs/</code> and <code>evidence/monitoring/</code>.</p>
+
+<h2>Factory runs</h2>
+<div class="card">
+<strong>3</strong> run(s) ·
+gate pass rate <strong>33%</strong> ·
+human-intervention rate <strong>67%</strong> ·
+findings <strong>2</strong> ·
+telemetry <strong>1200 in / 340 out tokens,
+$0.018</strong>
+</div>
+<table><tr><th>run</th><th>outcome</th><th>fix rounds</th><th>max findings</th></tr><tr><td><code>run-issue-7-20261201-223400</code></td><td>agent-done</td><td>1</td><td>2</td></tr><tr><td><code>run-issue-8-20261201-223400</code></td><td>agent-needs-help</td><td>—</td><td>0</td></tr><tr><td><code>run-issue-9-20261201-223400</code></td><td>agent-needs-help</td><td>—</td><td>0</td></tr></table>
+
+<h2>Synthetic monitoring (Pulse)</h2>
+<div class="card"><span class="ok">7/7 checks passed</span> — mode <code>self-check</code> at <code>2026-12-01T22:34:00+00:00</code><br><small>✓ health_open · ✓ entries_requires_token · ✓ entries_rejects_wrong_token · ✓ entry_created · ✓ digest_created · ✓ latest_digest_served · ✓ unknown_route_404</small></div>
+
+<h2>What this page is</h2>
+<div class="card">
+<p>The factory observes itself: run outcomes come from <code>state.json</code>
+artifacts (never guessed — unreadable evidence counts as absent), and monitor
+records are real HTTP checks against Pulse. A human merges every PR; the page
+reports, it never acts. See <code>docs/factory/learning.md</code> for the
+weekly loop that consumes this data.</p>
+</div>
+
+<footer>Foundry — personal software factory. Regenerate with
+<code>make status-page</code>.</footer>
+</body></html>

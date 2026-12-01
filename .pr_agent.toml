@@ -1,0 +1,11 @@
+# Qodo review configuration — Stage 0 baseline.
+# The Day-11 method (fixed-SHA A/B on unchanged code) will shape this file;
+# every change gets a before/after review comparison in evidence/.
+# Baseline stance: project failure modes outrank style/perf nits.
+[issues_user_guidelines]
+enabled = false   # enable + tune in Stage 1 via the measured experiment
+# Planned ranking once the experiment runs:
+#  1. silently dropped/ignored input in counts, exports, or digests
+#  2. verdict/behavior changing on input the tool couldn't read
+#  3. security-relevant gaps on guarded paths (auth, store, factory)
+#  style/perf = lower priority
