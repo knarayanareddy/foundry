@@ -5,8 +5,12 @@ on:
   issues:
     types: [labeled]
 permissions:
+  # `contents: write` is required, not optional: the runner is the only component
+  # that pushes (the agent commits locally). With read-only contents every first
+  # run dies at `git push` with a 403 — see F2 in
+  # deliveries/2026-12-01-independent-review.md.
+  contents: write
   issues: write
-  contents: read
   pull-requests: write
 concurrency:
   group: factory-run
@@ -25,11 +29,27 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
+
+      # Fail in seconds on a misconfigured job instead of spending the hour and
+      # leaving a ticket labelled agent-stuck (which reads as a factory fault,
+      # not an environment one). Checks: git, gh, a forge token, --repo, and the
+      # agent binary.
+      - name: Preflight (agent, forge, repo)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FOUNDRY_REPO: ${{ github.repository }}
+        run: python3 -m factory.runner.runner preflight
+
       - name: Run the factory (one ticket per run)
         env:
           FOUNDRY_OWNER: ${{ github.repository_owner }}
           FOUNDRY_REPO: ${{ github.repository }}
-          # AGENT_API_KEY: ${{ secrets.AGENT_API_KEY }}   # enable with the agent of choice
+          # The runner needs this to comment/label/open the PR.
+          GH_TOKEN: ${{ github.token }}
+          # The agent gets the model key and nothing else — `build_agent_env()`
+          # strips GH_TOKEN/GITHUB_TOKEN and friends from its environment, and
+          # the checkout's git auth is withheld for the duration of the run.
+          # ANTHROPIC_API_KEY: ${{ secrets.AGENT_API_KEY }}
         run: python3 -m factory.runner.runner tick
       # NOTE: no merge step exists here, by design. Merging is a human act
       # enforced by branch rulesets (docs/factory/governance.md).

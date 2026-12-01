@@ -8,7 +8,7 @@ import json
 import unittest
 from unittest import mock
 
-from factory.runner.forge import ForgeIntegrationError, GhForge
+from factory.runner.forge import ForgeIntegrationError, GhForge, classify_ci_checks
 
 
 class RecordingGhForge(GhForge):
@@ -35,11 +35,15 @@ class GhForgePresenceTests(unittest.TestCase):
                 GhForge("owner/repo")
 
     def test_review_for_parses_qodo_review(self) -> None:
-        forge = RecordingGhForge(script={"api": json.dumps([
-            {"user": {"login": "qodo-ai[bot]"}, "state": "COMMENTED",
-             "body": "#### 1. [High] [Bug] Something wrong\nfile: `x.py`, line 1\n",
-             "commit_id": "sha-1"},
-        ])})
+        forge = RecordingGhForge(script={
+            "pr view": json.dumps([]),
+            "api repos/owner/repo/pulls/42/reviews": json.dumps([
+                {"user": {"login": "qodo-ai[bot]"}, "state": "COMMENTED",
+                 "body": "#### 1. [High] [Bug] Something wrong\nfile: `x.py`, line 1\n",
+                 "commit_id": "sha-1"},
+            ]),
+            "api repos/owner/repo/pulls/42/comments": json.dumps([]),
+        })
         r = forge.review_for(42, "sha-1")
         assert r is not None
         self.assertEqual(r.status, "completed")
@@ -47,7 +51,10 @@ class GhForgePresenceTests(unittest.TestCase):
         self.assertEqual(r.findings[0].severity, "High")
 
     def test_review_for_unparseable_payload_fails_loud(self) -> None:
-        forge = RecordingGhForge(script={"api": "not json"})
+        forge = RecordingGhForge(script={
+            "api repos/owner/repo/pulls/42/reviews": "not json",
+            "api repos/owner/repo/pulls/42/comments": "[]",
+        })
         r = forge.review_for(42, "sha-1")
         assert r is not None
         self.assertEqual(r.status, "failed")  # never silently clean
@@ -107,6 +114,8 @@ class GhForgeCommandTests(unittest.TestCase):
             (json.dumps([{"conclusion": "SUCCESS"}, {"conclusion": "FAILURE"}]), "red"),
             (json.dumps([{"conclusion": "ERROR"}]), "red"),
             (json.dumps([{"conclusion": "TIMED_OUT"}]), "red"),
+            (json.dumps([{"conclusion": "CANCELLED"}]), "red"),
+            (json.dumps([{"conclusion": "WOBBLE"}]), "pending"),
             (json.dumps([{"conclusion": None, "state": "IN_PROGRESS"}]), "pending"),
             (json.dumps([{"conclusion": "SUCCESS"}, {"state": "QUEUED"}]), "pending"),
             ("[]", "pending"),
@@ -116,6 +125,78 @@ class GhForgeCommandTests(unittest.TestCase):
         for rollup, expected in cases:
             forge = RecordingGhForge(script={"pr view": rollup})
             self.assertEqual(forge.ci_status(42), expected, msg=f"rollup={rollup!r}")
+
+
+class ReviewEndpointTests(unittest.TestCase):
+    """`review_for` reads both endpoints: a body-only read is the F4 blind spot."""
+
+    def _forge(self, reviews, comments):
+        return RecordingGhForge(script={
+            "api repos/owner/repo/pulls/42/reviews": json.dumps(reviews),
+            "api repos/owner/repo/pulls/42/comments": json.dumps(comments),
+        })
+
+    def test_inline_findings_reach_the_review(self) -> None:
+        forge = self._forge(
+            [{"user": {"login": "qodo-ai[bot]"}, "state": "COMMENTED",
+              "body": "Summary only.", "commit_id": "sha-1"}],
+            [{"user": {"login": "qodo-ai[bot]"}, "commit_id": "sha-1",
+              "path": "pulse/digest.py", "line": 9,
+              "body": "**High** · Bug · empties crash the digest"}],
+        )
+        r = forge.review_for(42, "sha-1")
+        assert r is not None
+        self.assertEqual(r.status, "completed")
+        self.assertEqual([f.severity for f in r.findings], ["High"])
+
+    def test_unreadable_comment_endpoint_fails_loud(self) -> None:
+        forge = RecordingGhForge(script={
+            "api repos/owner/repo/pulls/42/reviews": json.dumps(
+                [{"user": {"login": "qodo-ai[bot]"}, "state": "COMMENTED",
+                  "body": "LGTM", "commit_id": "sha-1"}]),
+            "api repos/owner/repo/pulls/42/comments": "not json",
+        })
+        r = forge.review_for(42, "sha-1")
+        assert r is not None
+        self.assertEqual(r.status, "failed")  # cannot verify inline findings
+
+    def test_both_endpoints_are_requested(self) -> None:
+        forge = self._forge([], [])
+        forge.review_for(42, "sha-1")
+        requested = [" ".join(str(a) for a in args) for args, _ in forge.calls]
+        self.assertTrue(any(c.endswith("/pulls/42/reviews") for c in requested))
+        self.assertTrue(any(c.endswith("/pulls/42/comments") for c in requested))
+
+
+class CiClassificationTests(unittest.TestCase):
+    """F8: an unknown or aborted conclusion must never read as green."""
+
+    def test_aborted_and_blocked_conclusions_are_red(self) -> None:
+        for conclusion in ("CANCELLED", "TIMED_OUT", "ACTION_REQUIRED",
+                           "STARTUP_FAILURE", "FAILURE", "ERROR"):
+            self.assertEqual(classify_ci_checks([{"conclusion": conclusion}]), "red",
+                             msg=conclusion)
+
+    def test_success_family_is_green(self) -> None:
+        for conclusion in ("SUCCESS", "NEUTRAL", "SKIPPED"):
+            self.assertEqual(classify_ci_checks([{"conclusion": conclusion}]), "green",
+                             msg=conclusion)
+
+    def test_running_checks_are_pending(self) -> None:
+        for state in ("IN_PROGRESS", "QUEUED", "PENDING", "WAITING", "STALE"):
+            self.assertEqual(classify_ci_checks([{"state": state}]), "pending", msg=state)
+
+    def test_unreported_is_pending_not_green(self) -> None:
+        self.assertEqual(classify_ci_checks([]), "pending")
+
+    def test_unknown_conclusion_is_pending(self) -> None:
+        self.assertEqual(classify_ci_checks([{"conclusion": "WOBBLE"}]), "pending")
+
+    def test_red_wins_over_green_and_pending_wins_over_green(self) -> None:
+        self.assertEqual(classify_ci_checks(
+            [{"conclusion": "SUCCESS"}, {"conclusion": "CANCELLED"}]), "red")
+        self.assertEqual(classify_ci_checks(
+            [{"conclusion": "SUCCESS"}, {"state": "IN_PROGRESS"}]), "pending")
 
 
 class GhTransportTests(unittest.TestCase):

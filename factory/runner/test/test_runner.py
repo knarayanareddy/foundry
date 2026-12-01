@@ -33,6 +33,8 @@ from factory.runner.runner import (
     LABEL_WORKING,
     Runner,
     RunnerConfig,
+    guarded_paths_touched,
+    preflight,
     redact,
 )
 
@@ -524,6 +526,125 @@ class SafetyStructureTests(unittest.TestCase):
         self.assertNotIn("sk-ant", clean)
         self.assertIn("***REDACTED***", clean)
         self.assertIn("PULSE_API_TOKEN", clean)  # the key NAME survives, not the value
+
+
+class GuardedPathTests(RunnerHarness):
+    """F5: `governance.md` §3 promised guarded-path flagging; this pins it."""
+
+    def test_guarded_paths_are_recognised(self) -> None:
+        for path in ("pulse/auth.py", "pulse/store.py", "factory/runner/agent.py",
+                     "factory/runner/runner.py", "factory/gates/quality-gate.md",
+                     ".github/workflows/ci.yml", "deploy/vercel.json",
+                     "LICENSE", "SECURITY.md"):
+            self.assertEqual(guarded_paths_touched([path]), [path], msg=path)
+        for path in ("pulse/digest.py", "tests/test_digest.py", "README.md"):
+            self.assertEqual(guarded_paths_touched([path]), [], msg=path)
+
+    def test_pr_body_flags_a_guarded_change(self) -> None:
+        body = CONFORMING_BODY + "\n## Allowed files\n- factory/**\n"
+        forge = self.clean_review_hook()
+        self.seed(forge, body=body)
+        agent = StubAgent(scripts={7: {"implement_result": AgentResult(
+            changed_files=["factory/runner/runner.py"], committed=True)}})
+        runner, _, _ = self.make_runner(forge, agent=agent)
+        self.assertEqual(runner.tick(), LABEL_DONE)
+        pr = next(iter(forge.prs.values()))
+        self.assertIn("Guarded paths touched", pr.body)
+        self.assertIn("factory/runner/runner.py", pr.body)
+        self.assertIn("human review", pr.body.lower())
+
+    def test_pr_body_is_quiet_on_unguarded_change(self) -> None:
+        forge = self.clean_review_hook()
+        self.seed(forge)
+        runner, _, _ = self.make_runner(forge)
+        self.assertEqual(runner.tick(), LABEL_DONE)
+        pr = next(iter(forge.prs.values()))
+        self.assertNotIn("Guarded paths touched", pr.body)
+
+    def test_guarded_change_is_logged(self) -> None:
+        body = CONFORMING_BODY + "\n## Allowed files\n- pulse/store.py\n"
+        forge = self.clean_review_hook()
+        self.seed(forge, body=body)
+        agent = StubAgent(scripts={7: {"implement_result": AgentResult(
+            changed_files=["pulse/store.py"], committed=True)}})
+        runner, _, _ = self.make_runner(forge, agent=agent)
+        self.assertEqual(runner.tick(), LABEL_DONE)
+        run_dir = os.path.join(self.evidence, os.listdir(self.evidence)[0])
+        with open(os.path.join(run_dir, "run-log.md"), encoding="utf-8") as fh:
+            self.assertIn("guarded", fh.read())
+
+
+class RedactionShapeTests(unittest.TestCase):
+    """F6: redaction must cover the shapes logs actually contain."""
+
+    def _assert_masked(self, dirty: str, secret: str) -> str:
+        clean = redact(dirty)
+        self.assertNotIn(secret, clean, f"leaked from {dirty!r}")
+        self.assertIn("***REDACTED***", clean)
+        return clean
+
+    def test_shell_assignment(self) -> None:
+        self._assert_masked("PULSE_API_TOKEN=supersecret123", "supersecret123")
+
+    def test_yaml_value(self) -> None:
+        self._assert_masked("token: abc123secret", "abc123secret")
+
+    def test_json_value(self) -> None:
+        clean = self._assert_masked('{"token": "abc123secret"}', "abc123secret")
+        self.assertIn('"token"', clean)  # the key name survives, the value does not
+
+    def test_code_index_assignment(self) -> None:
+        self._assert_masked('os.environ["PULSE_API_TOKEN"] = "abc123secret"', "abc123secret")
+
+    def test_url_credentials(self) -> None:
+        clean = self._assert_masked("https://user:hunter2@example.com/x", "hunter2")
+        self.assertIn("https://user:", clean)
+        self.assertIn("@example.com", clean)
+
+    def test_vendor_token_shapes(self) -> None:
+        for token in ("ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+                      "sk-ant-0123456789abcdefghij",
+                      "AKIAIOSFODNN7EXAMPLE"):
+            self._assert_masked(f"value {token} end", token)
+
+    def test_bearer_header(self) -> None:
+        self._assert_masked("Authorization: Bearer abc.def-123", "abc.def-123")
+
+    def test_idempotent(self) -> None:
+        once = redact('{"token": "abc123secret"}')
+        self.assertEqual(redact(once), once)
+
+    def test_ordinary_text_untouched(self) -> None:
+        text = "digest built for 2026-12-01; 3 entries, 1 blocked."
+        self.assertEqual(redact(text), text)
+
+
+class PreflightTests(unittest.TestCase):
+    """F2: a misconfigured live run fails in seconds, not after an hour."""
+
+    ENV = {"GH_TOKEN": "ghp_x"}
+    TOOLS = {"git", "gh", "claude"}
+
+    def _which(self, tools):
+        return lambda name: f"/usr/bin/{name}" if name in tools else None
+
+    def test_ready(self) -> None:
+        self.assertEqual(preflight("owner/repo", self.ENV, self._which(self.TOOLS)), [])
+
+    def test_missing_tools_and_token_are_reported(self) -> None:
+        problems = preflight("owner/repo", {}, self._which(set()))
+        joined = " | ".join(problems)
+        for needle in ("git", "gh CLI", "GH_TOKEN", "claude"):
+            self.assertIn(needle, joined)
+
+    def test_github_token_also_authenticates_gh(self) -> None:
+        self.assertEqual(
+            preflight("owner/repo", {"GITHUB_TOKEN": "t"}, self._which(self.TOOLS)), [])
+
+    def test_missing_repo_is_reported(self) -> None:
+        problems = preflight("", self.ENV, self._which(self.TOOLS))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("FOUNDRY_REPO", problems[0])
 
 
 class SweepTests(RunnerHarness):

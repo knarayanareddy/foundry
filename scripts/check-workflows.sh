@@ -9,6 +9,16 @@ for wf in .github/workflows/*.yml; do
   grep -q '^permissions:' "$wf" || { echo "$wf: missing explicit permissions block"; fail=1; }
   grep -q 'pull_request_target' "$wf" && { echo "$wf: uses pull_request_target (forbidden)"; fail=1; }
   grep -qE 'secrets\..*(echo|print)' "$wf" && { echo "$wf: possible secret echo"; fail=1; }
+  # A workflow that runs the factory must be able to do what the runner does:
+  # push the agent branch (contents: write) and call `gh` (a token in env).
+  # F2 in deliveries/2026-12-01-independent-review.md: this job passed lint while
+  # being unable to push at all.
+  if grep -q 'factory.runner.runner tick' "$wf"; then
+    grep -q 'contents: write' "$wf" || {
+      echo "$wf: runs the factory but grants no 'contents: write' (the runner pushes)"; fail=1; }
+    grep -qE '^\s+(GH_TOKEN|GITHUB_TOKEN):' "$wf" || {
+      echo "$wf: runs the factory but sets no GH_TOKEN/GITHUB_TOKEN ('gh' would be unauthenticated)"; fail=1; }
+  fi
   if [ "$STRICT" = 1 ]; then
     grep -E 'uses: .+@v[0-9]' "$wf" | grep -v '#' && { echo "$wf: unpinned action (tag, not SHA)"; fail=1; }
     # every `uses:` must be a full 40-hex SHA (optionally with a version comment)

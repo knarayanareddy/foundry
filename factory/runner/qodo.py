@@ -160,13 +160,78 @@ def _reviewer_login(r: dict) -> str:
     return user.get("login", "") if isinstance(user, dict) else ""
 
 
-def review_from_gh(reviews: list[dict], head_sha: str) -> Review | None:
+#: Severity to assume for an inline comment that carries no explicit label.
+#: Deliberately the blocking band: an unlabelled Qodo line comment is still a
+#: finding, and silently treating it as a nit is the failure this guards against.
+#: One constant, so the first live review can tune it from evidence.
+INLINE_DEFAULT_SEVERITY = "Medium"
+
+_SEVERITY_TOKEN = re.compile(
+    r"\b(critical|high|major|medium|minor|low|p[0-3])\b", re.IGNORECASE
+)
+
+
+def _severity_from_text(text: str) -> str | None:
+    """Map an explicit severity label in free text, or None when there is none."""
+    match = _SEVERITY_TOKEN.search(text[:300])
+    return SEVERITY_MAP[match.group(1).lower()] if match else None
+
+
+def parse_inline_comments(comments: list[dict], head_sha: str) -> ParseOutcome:
+    """Qodo findings that live in inline review comments, not in the review body.
+
+    This is the endpoint that decides whether "done" is honest: a review whose
+    body is empty (or says "no issues in the summary") can still carry line
+    comments with real defects. Reading only the body is how a run reports green
+    on unfixed issues (F4 in the 2026-12-01 review).
+    """
+    findings: list[Finding] = []
+    defaulted = 0
+    for comment in comments:
+        if not is_qodo_reviewer(_reviewer_login(comment)):
+            continue
+        commit_id = str(comment.get("commit_id") or "").strip()
+        if commit_id and head_sha and commit_id != head_sha:
+            continue  # comment on an older commit is not evidence about this head
+        body = (comment.get("body") or "").strip()
+        if len(body) < 10:
+            continue  # empty or emoji-level chatter, not a finding
+        severity = _severity_from_text(body)
+        if severity is None:
+            severity = INLINE_DEFAULT_SEVERITY
+            defaulted += 1
+        path = str(comment.get("path") or "")
+        line = comment.get("line") or comment.get("original_line")
+        loc = f"{path}:{line}" if path and line else path
+        first_line = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+        ftype, title = _split_type_title(first_line.lstrip("*#- "))
+        findings.append(Finding(
+            id=len(findings) + 1, severity=severity, ftype=ftype,
+            title=(title or first_line)[:120],
+            body=(f"[{loc}] {body}" if loc else body)[:600],
+        ))
+    notes = ""
+    if findings:
+        notes = f"{len(findings)} inline review comment(s)"
+        if defaulted:
+            notes += (f" ({defaulted} carried no severity label; treated as "
+                      f"{INLINE_DEFAULT_SEVERITY})")
+    return ParseOutcome(status="completed", findings=findings, notes=notes)
+
+
+def review_from_gh(reviews: list[dict], head_sha: str,
+                   inline_comments: list[dict] | None = None) -> Review | None:
     """Newest Qodo review covering `head_sha`, or None.
 
     A review of an older commit is not evidence about the current head
     (lesson #6): reviews whose `commit_id` doesn't match are skipped. If a
     review carries no commit_id at all it is accepted with a note (coverage
-    unverified) rather than blocking forever on an API quirk."""
+    unverified) rather than blocking forever on an API quirk.
+
+    `inline_comments` is the `pulls/{n}/comments` payload: findings there count
+    the same as findings in the body, so a body-only "clean" review cannot pass
+    a run that has unaddressed line comments.
+    """
     for r in reversed(reviews):
         if not is_qodo_reviewer(_reviewer_login(r)):
             continue
@@ -178,9 +243,13 @@ def review_from_gh(reviews: list[dict], head_sha: str) -> Review | None:
         if state == "PENDING":
             return Review(sha=commit_id or head_sha, status="pending")
         outcome = parse_qodo_review(body)
+        inline = parse_inline_comments(list(inline_comments or []),
+                                       head_sha or commit_id)
         notes = outcome.notes
         if not commit_id:
             notes = (notes + " | " if notes else "") + "review lacks commit_id; coverage unverified"
+        notes = " | ".join(part for part in (notes, inline.notes) if part)
         return Review(sha=commit_id or head_sha, status=outcome.status,
-                      findings=outcome.findings, notes=notes.strip(" |"))
+                      findings=outcome.findings + inline.findings,
+                      notes=notes.strip(" |"))
     return None

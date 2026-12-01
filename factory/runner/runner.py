@@ -19,6 +19,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -41,29 +42,81 @@ LABEL_STUCK = "agent-stuck"
 TEMPLATE_SECTIONS = ("## Acceptance criteria", "## Must not break")
 ALLOWED_FILES_SECTION = "## Allowed files"
 
+#: Paths where a change needs human eyes even when the gate is green
+#: (`docs/factory/governance.md` §3). Glob-matched against the branch diff so the
+#: reviewer sees them called out in the PR body instead of having to diff by hand.
+GUARDED_PATHS = (
+    "pulse/auth.py",
+    "pulse/store.py",
+    "factory/runner/agent.py",
+    "factory/**",
+    ".github/workflows/**",
+    "deploy/**",
+    "LICENSE",
+    "SECURITY.md",
+)
+
+
+def guarded_paths_touched(files: list[str]) -> list[str]:
+    """The subset of `files` that lands on a guarded path (sorted, deduped)."""
+    return sorted({f for f in files if any(fnmatch(f, pat) for pat in GUARDED_PATHS)})
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+_REDACTED = "***REDACTED***"
+
+#: `key = value` in every shape logs actually contain: shell (`KEY=value`), YAML
+#: (`key: value`), JSON (`"key": "value"`), and code (`environ["KEY"] = "value"`).
+#: The key name is kept on purpose — a reader needs to know *which* secret to
+#: rotate. F6 in the 2026-12-01 review: the old pattern missed every quoted form,
+#: which is the shape a pasted log or tool output usually has.
+_REDACT_KEY_VALUE = re.compile(
+    r"""(?ix)
+    ( ["']? (?: token | secret | password | passwd | passphrase
+                 | api[_-]?key | access[_-]?key | client[_-]?secret ) ["']? \]?
+      \s* [=:] \s* ["']? )
+    [^\s"',;}\]]+
+    """
+)
+
+#: Credentials embedded in a URL (`https://user:password@host/...`).
+_REDACT_URL_USERINFO = re.compile(
+    r"((?:[a-z][a-z0-9+.\-]*://)[^/\s:@]+:)[^@\s/]+(@)", re.IGNORECASE
+)
+
+#: Vendor-shaped tokens that are recognizable without a key name.
+_REDACT_TOKEN_SHAPES = (
+    re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"sk-[A-Za-z0-9\-_]{20,}"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"(?i)(bearer\s+)[A-Za-z0-9\-_\.=+/]+"),
+)
+
+
+def _mask_keep_prefix(match: re.Match) -> str:
+    return (match.group(1) or "") + _REDACTED
+
+
+def _mask_url_userinfo(match: re.Match) -> str:
+    return match.group(1) + _REDACTED + match.group(2)
+
+
 def redact(text: str) -> str:
-    """Scrub obvious secrets before anything hits an evidence log or comment."""
-    patterns = [
-        re.compile(r"(?i)(bearer\s+)[A-Za-z0-9\-_\.=]+"),
-        re.compile(r"(?i)(token|secret|password|api[_-]?key)(\s*[=:]\s*)\S+"),
-        re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
-        re.compile(r"sk-[A-Za-z0-9\-_]{20,}"),
-        re.compile(r"AKIA[0-9A-Z]{16}"),
-    ]
-    for pat in patterns:
-        def _sub(m: re.Match) -> str:
-            prefix = ""
-            if m.lastindex and m.lastindex >= 1 and m.group(1):
-                prefix = m.group(1)
-            if m.lastindex and m.lastindex >= 2 and m.group(2):
-                prefix += m.group(2)
-            return prefix + "***REDACTED***"
-        text = pat.sub(_sub, text)
+    """Scrub obvious secrets before anything hits an evidence log or comment.
+
+    Best-effort by nature — this is a log hygiene control, not a security
+    boundary (the boundary is that the agent never receives the credential:
+    `agent.py::build_agent_env`). Idempotent: redacting twice changes nothing.
+    """
+    text = _REDACT_KEY_VALUE.sub(_mask_keep_prefix, text)
+    text = _REDACT_URL_USERINFO.sub(_mask_url_userinfo, text)
+    text = _REDACT_TOKEN_SHAPES[0].sub(_REDACTED, text)
+    text = _REDACT_TOKEN_SHAPES[1].sub(_REDACTED, text)
+    text = _REDACT_TOKEN_SHAPES[2].sub(_REDACTED, text)
+    text = _REDACT_TOKEN_SHAPES[3].sub(_mask_keep_prefix, text)
     return text
 
 
@@ -411,23 +464,37 @@ class Runner:
 
         # push (runner-only) + PR
         head_sha = self.git.push(br)
-        pr = self._open_pr(ticket, br, head_sha, changed)
+        guarded = guarded_paths_touched(changed)
+        if guarded:
+            log.line("guarded", f"human review required for {guarded}")
+        pr = self._open_pr(ticket, br, head_sha, changed, guarded)
         log.line("pr", f"PR #{pr.number} opened at {head_sha}")
         log.record("pr", pr.number)
         log.record("head_sha", head_sha)
 
         return self._review_rounds(ticket, log, pr, changed)
 
-    def _open_pr(self, ticket: Ticket, br: str, head_sha: str, changed: list[str]) -> PullRequest:
+    def _open_pr(self, ticket: Ticket, br: str, head_sha: str, changed: list[str],
+                 guarded: list[str] | None = None) -> PullRequest:
         criteria = [ln.strip() for ln in ticket.body.splitlines()
                     if ln.strip().startswith(("- [", "* [", "[ ]", "[x]"))]
         checklist = "\n".join(criteria) if criteria else "- (ticket lists no checkboxes; verify each acceptance criterion manually)"
         title = f"{ticket.title} (#{ticket.number})"
+        guarded = list(guarded or [])
+        guard_block = ""
+        if guarded:
+            guard_block = (
+                "\n## Guarded paths touched — human review required\n"
+                + "\n".join(f"- `{f}`" for f in guarded)
+                + "\n\nThese are the trust root (`docs/factory/governance.md` §3)."
+                  " A green gate is not a substitute for reading them.\n\n"
+            )
         body = (
             f"Closes #{ticket.number}\n\n"
             f"**Ticket:** #{ticket.number} — {ticket.title}\n\n"
             f"## Acceptance criteria\n{checklist}\n\n"
             f"## Changed files\n" + "\n".join(f"- `{f}`" for f in changed) + "\n\n"
+            + guard_block +
             f"## Factory evidence\n"
             f"- Run log: `evidence/runs/` (this run)\n"
             f"- Head commit: `{head_sha}`\n\n"
@@ -680,6 +747,31 @@ class _ReviewHookForge(StubForge):
         return pr
 
 
+def preflight(repo: str = "", environ: dict[str, str] | None = None,
+              which=shutil.which) -> list[str]:
+    """Live-run readiness: what would stop a tick, checked before it claims work.
+
+    Every entry is a human-readable problem; an empty list means ready. Run this
+    before `tick` on a real repo so a misconfigured workflow fails in seconds
+    instead of spending an hour and labelling a ticket `agent-stuck` — which
+    looks like a factory problem when it is an environment problem (F2).
+    """
+    env = os.environ if environ is None else environ
+    problems: list[str] = []
+    if which("git") is None:
+        problems.append("git not found on PATH")
+    if which("gh") is None:
+        problems.append("gh CLI not found on PATH (the forge adapter shells out to it)")
+    if not (env.get("GH_TOKEN") or env.get("GITHUB_TOKEN")):
+        problems.append("neither GH_TOKEN nor GITHUB_TOKEN is set — `gh` would be unauthenticated")
+    if not repo:
+        problems.append("no --repo / FOUNDRY_REPO given — tick would fall back to the "
+                        "in-memory stub forge and its labels/comments would vanish")
+    if which("claude") is None:
+        problems.append("agent CLI `claude` not found on PATH — install it or wire another adapter")
+    return problems
+
+
 def build_simulations(evidence_dir: str) -> list[str]:
     """Run three scripted scenarios; return their outcome summaries."""
     outcomes = []
@@ -742,7 +834,8 @@ def build_simulations(evidence_dir: str) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="foundry-runner", description=__doc__)
-    parser.add_argument("command", choices=["tick", "simulate", "sweep", "status"])
+    parser.add_argument("command",
+                        choices=["tick", "simulate", "sweep", "status", "preflight"])
     parser.add_argument("--owner", default=os.environ.get("FOUNDRY_OWNER", "owner"))
     parser.add_argument("--repo", default=os.environ.get("FOUNDRY_REPO", ""))
     parser.add_argument("--evidence-dir", default="evidence/runs")
@@ -750,6 +843,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stale-hours", type=float, default=2.0,
                         help="sweep: age (hours) after which an agent-working ticket is stale")
     args = parser.parse_args(argv)
+
+    if args.command == "preflight":
+        problems = preflight(args.repo)
+        for problem in problems:
+            print(f"MISS {problem}")
+        print("preflight: ready" if not problems else
+              f"preflight: {len(problems)} problem(s) — fix before running tick")
+        return 1 if problems else 0
 
     if args.command == "simulate":
         outcomes = build_simulations(args.evidence_dir)
@@ -776,6 +877,10 @@ def main(argv: list[str] | None = None) -> int:
     # tick: real forge
     from .forge import GhForge
     from .gitops import RealGit
+    if not args.repo:
+        print("WARNING: no --repo/FOUNDRY_REPO — labels and comments go to the "
+              "in-memory stub forge while RealGit still pushes. Run `preflight`.",
+              file=sys.stderr)
     forge = GhForge(args.repo) if args.repo else _LocalForge()
     git = RealGit(".")
     agent = ClaudeAgent(workdir=".")

@@ -126,5 +126,67 @@ class ReviewSelectorTests(unittest.TestCase):
         self.assertTrue(r.notes)
 
 
+class InlineCommentTests(unittest.TestCase):
+    """Findings that live in `pulls/{n}/comments` — the F4 blind spot.
+
+    A review body of "looks fine" does not mean the PR is clean: Qodo posts its
+    findings as line comments. Reading only the body reports green on unfixed
+    issues, which is worse than a loud failure.
+    """
+
+    def _comment(self, body, path="pulse/digest.py", line=17,
+                 login="qodo-ai[bot]", commit="sha-head"):
+        return {"user": {"login": login}, "body": body, "path": path,
+                "line": line, "commit_id": commit}
+
+    def _review(self, body="", state="COMMENTED", commit="sha-head"):
+        return {"user": {"login": "qodo-ai[bot]"}, "state": state,
+                "body": body, "commit_id": commit}
+
+    def test_body_clean_with_inline_finding_is_not_clean(self) -> None:
+        r = review_from_gh(
+            [self._review(body="LGTM — nothing to flag.")], "sha-head",
+            [self._comment("**High** · Bug · Blockers sort after did")])
+        self.assertEqual(r.status, "completed")
+        self.assertEqual(len(r.findings), 1)
+        self.assertEqual(r.findings[0].severity, "High")
+        self.assertIn("pulse/digest.py:17", r.findings[0].body)
+
+    def test_empty_body_with_inline_finding_is_not_clean(self) -> None:
+        r = review_from_gh([self._review(body="")], "sha-head",
+                           [self._comment("Critical: the digest drops empty input")])
+        self.assertEqual(len(r.findings), 1)
+        self.assertEqual(r.findings[0].severity, "High")  # Critical maps to High
+
+    def test_unlabelled_comment_blocks_at_default_severity(self) -> None:
+        r = review_from_gh([self._review(body="")], "sha-head",
+                           [self._comment("The sort key assumes blockers is never None")])
+        self.assertEqual(len(r.findings), 1)
+        self.assertEqual(r.findings[0].severity, "Medium")
+        self.assertIn("no severity label", r.notes)
+
+    def test_stale_inline_comment_ignored(self) -> None:
+        r = review_from_gh([self._review(body="")], "sha-head",
+                           [self._comment("High: old problem", commit="sha-old")])
+        self.assertEqual(r.status, "completed")
+        self.assertEqual(r.findings, [])
+
+    def test_non_qodo_inline_comment_ignored(self) -> None:
+        r = review_from_gh([self._review(body="")], "sha-head",
+                           [self._comment("High: from a human", login="octocat")])
+        self.assertEqual(r.findings, [])
+
+    def test_trivial_comment_ignored(self) -> None:
+        r = review_from_gh([self._review(body="")], "sha-head",
+                           [self._comment("👍")])
+        self.assertEqual(r.findings, [])
+
+    def test_body_and_inline_findings_are_merged(self) -> None:
+        r = review_from_gh([self._review(body=HEADING_FIXTURE)], "sha-head",
+                           [self._comment("**Medium** · Requirement gap · AC2 unmet")])
+        self.assertEqual(len(r.findings), 5)  # 4 in the body fixture + 1 inline
+        self.assertIn("inline review comment", r.notes)
+
+
 if __name__ == "__main__":
     unittest.main()

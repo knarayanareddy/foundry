@@ -51,7 +51,9 @@ never take the agent's word for what it changed (see rule R-004).
 | `LICENSE`, `SECURITY.md` | legal surface |
 
 The runner flags guarded-path changes in the PR body so reviewers see them without
-diffing by hand.
+diffing by hand (`runner.py::GUARDED_PATHS` / `guarded_paths_touched`, with the
+run log recording a `guarded` stage line). The flag is advisory: it makes the
+human's job obvious, it does not gate the run — the merge is where it bites.
 
 ## 4. Secrets
 

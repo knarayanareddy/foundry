@@ -185,6 +185,46 @@ class StubForge:
 
 
 # --------------------------------------------------------------------------
+# CI verdicts
+# --------------------------------------------------------------------------
+#: Conclusions/states that mean the check did not pass, grouped so an unknown
+#: value can never be read as green (F8 in the 2026-12-01 review: CANCELLED used
+#: to fall through to "green", so an aborted run could open the gate).
+CI_RED = frozenset({"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED",
+                    "ACTION_REQUIRED", "STARTUP_FAILURE", "FAILED"})
+CI_PENDING = frozenset({"PENDING", "IN_PROGRESS", "QUEUED", "WAITING",
+                        "REQUESTED", "EXPECTED", "STALE", ""})
+CI_GREEN = frozenset({"SUCCESS", "PASSED", "NEUTRAL", "SKIPPED", "COMPLETED"})
+
+
+def classify_ci_checks(checks: list[dict]) -> str:
+    """Reduce a `statusCheckRollup` payload to `green | red | pending`.
+
+    Fails closed: an empty rollup and any unrecognized conclusion are `pending`,
+    which escalates to a human rather than claiming a pass.
+    """
+    if not checks:
+        return "pending"  # nothing reported yet is not a pass
+    verdicts: set[str] = set()
+    for check in checks:
+        if not isinstance(check, dict):
+            return "pending"
+        conclusion = check.get("conclusion")
+        if conclusion:
+            verdicts.add(str(conclusion).upper())
+            continue
+        state = check.get("state") or check.get("status") or ""
+        verdicts.add(str(state).upper())
+    if verdicts & CI_RED:
+        return "red"
+    if verdicts & CI_PENDING:
+        return "pending"
+    if verdicts <= CI_GREEN:
+        return "green"
+    return "pending"  # unrecognized conclusion — never assume it passed
+
+
+# --------------------------------------------------------------------------
 # GhForge — real GitHub via `gh` CLI
 # --------------------------------------------------------------------------
 class GhForge:
@@ -284,14 +324,9 @@ class GhForge:
             checks = json.loads(out or "[]")
         except json.JSONDecodeError:
             return "pending"
-        if not checks:
+        if not isinstance(checks, list):
             return "pending"
-        statuses = {c.get("conclusion") or c.get("state", "") for c in checks}
-        if any(s in ("FAILURE", "ERROR", "TIMED_OUT") for s in statuses):
-            return "red"
-        if any(s in ("PENDING", "IN_PROGRESS", "QUEUED", "") for s in statuses):
-            return "pending"
-        return "green"
+        return classify_ci_checks(checks)
 
     def review_for(self, pr_number: int, sha: str) -> Review | None:
         from .qodo import review_from_gh
@@ -301,4 +336,13 @@ class GhForge:
         except json.JSONDecodeError:
             return Review(sha=sha, status="failed",
                           notes="reviews payload unparseable; raw response not guessed")
-        return review_from_gh(reviews, sha)
+        # Inline comments carry findings the review body does not. If they cannot
+        # be read, a body-only "clean" review is not evidence — fail loud.
+        try:
+            comments_raw = self._gh("api", f"repos/{self.repo}/pulls/{pr_number}/comments")
+            comments = json.loads(comments_raw or "[]")
+        except (RuntimeError, json.JSONDecodeError) as exc:
+            return Review(sha=sha, status="failed",
+                          notes=(f"could not read inline review comments ({exc}); "
+                                 f"a body-only 'clean' review is not evidence"))
+        return review_from_gh(reviews, sha, comments)
