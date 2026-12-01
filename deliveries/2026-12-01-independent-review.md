@@ -3,7 +3,7 @@
 **Reviewed:** 2026-12-01 · **Source:** Google Drive file `16AIdTu4d02RIsbw4583qaVRG-UPUqyiY` (ZIP, 706 KB, 148 files)
 **Subject:** *Foundry* — a repo that is both a product (Pulse, a stdlib-only standup/digest tool) and the agent factory that builds it, plus a 37-doc planning package and a research sweep.
 
-> **Status (2026-12-01):** F1 and F3 are fixed in `c3aa387` — see
+> **Status (2026-12-01):** F1 and F3 are fixed on this branch — see
 > `deliveries/2026-12-01-scope-gate-and-agent-credentials.md`. F2, F4, F5, F6, F8 remain open.
 
 ---
