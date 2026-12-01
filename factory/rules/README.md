@@ -27,6 +27,7 @@ test. Prose rules without enforcement are wishes — the weekly cycle in
 | R-005 | The agent process holds no forge credentials | `build_agent_env` + `git_credentials_withheld` | adopted |
 | R-006 | A review's findings live in the body *and* inline comments | `qodo.parse_inline_comments` + dual-endpoint fetch | adopted |
 | R-007 | An unknown CI verdict is not a pass | `forge.classify_ci_checks` (allow-list) | adopted |
+| R-008 | Reviewer silence is not approval (verdict bound to head SHA) | `reviews.review_for_head` + three-payload fetch | adopted |
 
 Adding a rule: copy the format above, file as `R-NNN-<slug>.md`, add a row
 here. Pruning: move to `archive/` with the reason in the file.

@@ -772,6 +772,17 @@ def preflight(repo: str = "", environ: dict[str, str] | None = None,
     return problems
 
 
+def agent_model(environ: dict[str, str] | None = None) -> str | None:
+    """Model id for the coding agent, pinned by env; unset -> the CLI's default.
+
+    Kept in one place so the pin is visible and testable rather than a literal
+    buried in `main()`. An empty string counts as unset: a workflow that
+    interpolates a missing variable into `--model ""` should not reach here.
+    """
+    env = os.environ if environ is None else environ
+    return env.get("FOUNDRY_AGENT_MODEL") or None
+
+
 def build_simulations(evidence_dir: str) -> list[str]:
     """Run three scripted scenarios; return their outcome summaries."""
     outcomes = []
@@ -883,7 +894,7 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
     forge = GhForge(args.repo) if args.repo else _LocalForge()
     git = RealGit(".")
-    agent = ClaudeAgent(workdir=".")
+    agent = ClaudeAgent(workdir=".", model=agent_model())
     runner = Runner(RunnerConfig(owner=args.owner, repo=args.repo,
                                  max_fix_rounds=args.max_rounds,
                                  evidence_dir=args.evidence_dir),

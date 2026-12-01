@@ -328,21 +328,24 @@ class GhForge:
             return "pending"
         return classify_ci_checks(checks)
 
+    def _api_json(self, path: str) -> list:
+        return json.loads(self._gh("api", path) or "[]")
+
     def review_for(self, pr_number: int, sha: str) -> Review | None:
-        from .qodo import review_from_gh
-        out = self._gh("api", f"repos/{self.repo}/pulls/{pr_number}/reviews")
+        """Review evidence from all three places bots publish it.
+
+        `/reviews` and `/comments` are where Qodo works; `issues/{n}/comments`
+        is where Codex and CodeRabbit put theirs (see `reviews.py`). Any payload
+        that cannot be read makes the review `failed` — an unread payload must
+        never be mistaken for a clean one.
+        """
+        from .reviews import review_for_head
         try:
-            reviews = json.loads(out or "[]")
-        except json.JSONDecodeError:
-            return Review(sha=sha, status="failed",
-                          notes="reviews payload unparseable; raw response not guessed")
-        # Inline comments carry findings the review body does not. If they cannot
-        # be read, a body-only "clean" review is not evidence — fail loud.
-        try:
-            comments_raw = self._gh("api", f"repos/{self.repo}/pulls/{pr_number}/comments")
-            comments = json.loads(comments_raw or "[]")
+            reviews = self._api_json(f"repos/{self.repo}/pulls/{pr_number}/reviews")
+            inline = self._api_json(f"repos/{self.repo}/pulls/{pr_number}/comments")
+            issue_comments = self._api_json(f"repos/{self.repo}/issues/{pr_number}/comments")
         except (RuntimeError, json.JSONDecodeError) as exc:
             return Review(sha=sha, status="failed",
-                          notes=(f"could not read inline review comments ({exc}); "
-                                 f"a body-only 'clean' review is not evidence"))
-        return review_from_gh(reviews, sha, comments)
+                          notes=(f"could not read the review payloads ({exc}); "
+                                 f"an unread review is not a clean review"))
+        return review_for_head(reviews, inline, issue_comments, sha)

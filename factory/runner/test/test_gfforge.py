@@ -43,6 +43,7 @@ class GhForgePresenceTests(unittest.TestCase):
                  "commit_id": "sha-1"},
             ]),
             "api repos/owner/repo/pulls/42/comments": json.dumps([]),
+            "api repos/owner/repo/issues/42/comments": json.dumps([]),
         })
         r = forge.review_for(42, "sha-1")
         assert r is not None
@@ -53,7 +54,6 @@ class GhForgePresenceTests(unittest.TestCase):
     def test_review_for_unparseable_payload_fails_loud(self) -> None:
         forge = RecordingGhForge(script={
             "api repos/owner/repo/pulls/42/reviews": "not json",
-            "api repos/owner/repo/pulls/42/comments": "[]",
         })
         r = forge.review_for(42, "sha-1")
         assert r is not None
@@ -130,10 +130,11 @@ class GhForgeCommandTests(unittest.TestCase):
 class ReviewEndpointTests(unittest.TestCase):
     """`review_for` reads both endpoints: a body-only read is the F4 blind spot."""
 
-    def _forge(self, reviews, comments):
+    def _forge(self, reviews, comments, issue_comments=None):
         return RecordingGhForge(script={
             "api repos/owner/repo/pulls/42/reviews": json.dumps(reviews),
             "api repos/owner/repo/pulls/42/comments": json.dumps(comments),
+            "api repos/owner/repo/issues/42/comments": json.dumps(issue_comments or []),
         })
 
     def test_inline_findings_reach_the_review(self) -> None:
@@ -155,17 +156,30 @@ class ReviewEndpointTests(unittest.TestCase):
                 [{"user": {"login": "qodo-ai[bot]"}, "state": "COMMENTED",
                   "body": "LGTM", "commit_id": "sha-1"}]),
             "api repos/owner/repo/pulls/42/comments": "not json",
+            "api repos/owner/repo/issues/42/comments": "[]",
         })
         r = forge.review_for(42, "sha-1")
         assert r is not None
         self.assertEqual(r.status, "failed")  # cannot verify inline findings
 
-    def test_both_endpoints_are_requested(self) -> None:
+    def test_all_three_payloads_are_requested(self) -> None:
         forge = self._forge([], [])
         forge.review_for(42, "sha-1")
         requested = [" ".join(str(a) for a in args) for args, _ in forge.calls]
         self.assertTrue(any(c.endswith("/pulls/42/reviews") for c in requested))
         self.assertTrue(any(c.endswith("/pulls/42/comments") for c in requested))
+        self.assertTrue(any(c.endswith("/issues/42/comments") for c in requested),
+                        "issue comments are where Codex and CodeRabbit publish")
+
+    def test_codex_issue_comment_yields_a_verdict(self) -> None:
+        body = ('<!-- codex-review-state:v1 {"code_review":{"commit_sha":"sha-1",'
+                '"has_any_findings":false,"has_unresolved_findings":false,'
+                '"status":"completed"},"security_review":{}} -->')
+        forge = self._forge([], [], [{"user": {"login": "chatgpt-codex-connector[bot]"},
+                                      "body": body}])
+        r = forge.review_for(42, "sha-1")
+        assert r is not None
+        self.assertEqual(r.status, "completed")
 
 
 class CiClassificationTests(unittest.TestCase):

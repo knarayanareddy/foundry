@@ -33,6 +33,7 @@ from factory.runner.runner import (
     LABEL_WORKING,
     Runner,
     RunnerConfig,
+    agent_model,
     guarded_paths_touched,
     preflight,
     redact,
@@ -645,6 +646,17 @@ class PreflightTests(unittest.TestCase):
         problems = preflight("", self.ENV, self._which(self.TOOLS))
         self.assertEqual(len(problems), 1)
         self.assertIn("FOUNDRY_REPO", problems[0])
+
+
+class AgentModelPinTests(unittest.TestCase):
+    """The model is an input to every run, so it is pinned and testable."""
+
+    def test_env_pins_the_model(self) -> None:
+        self.assertEqual(agent_model({"FOUNDRY_AGENT_MODEL": "sonnet"}), "sonnet")
+
+    def test_unset_or_empty_falls_back_to_the_cli_default(self) -> None:
+        self.assertIsNone(agent_model({}))
+        self.assertIsNone(agent_model({"FOUNDRY_AGENT_MODEL": ""}))
 
 
 class SweepTests(RunnerHarness):
