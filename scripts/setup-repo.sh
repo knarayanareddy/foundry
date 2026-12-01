@@ -75,15 +75,22 @@ RULESETS_JSON=$(cat <<JSON
 }
 JSON
 )
-if echo "$RULESETS_JSON" | gh api --method POST "repos/$REPO/rulesets" --input - >/dev/null 2>&1; then
+ruleset_err=$(echo "$RULESETS_JSON" | gh api --method POST "repos/$REPO/rulesets" --input - 2>&1 >/dev/null) && {
   echo "    ruleset 'protect-main' created"
-else
-  echo "    ruleset creation failed (already exists, API shape drifted, or no admin)."
+} || {
+  echo "    ruleset creation failed: $(printf '%s' "$ruleset_err" | head -1)"
+  case "$ruleset_err" in
+    *"Resource not accessible by integration"*|*"403"*)
+      echo "    -> this token has no admin on the repo, and rulesets are an admin-only API."
+      echo "       Use a PAT with 'admin:repo' scope, or click it in the UI below." ;;
+    *"already exists"*)
+      echo "    -> a ruleset by that name already exists; review it in Settings -> Rulesets." ;;
+  esac
   echo "    Manual fallback: repo Settings -> Rulesets -> New branch ruleset targeting main:"
   echo "      - Restrict deletions; Require a pull request before merging (${APPROVALS} approval(s),"
   echo "        dismiss stale reviews); Require branches to be up to date; Require status"
   echo "        checks to pass: 'test'; Block force pushes. See docs/factory/governance.md §5."
-fi
+}
 
 if [ "$CREATE_ISSUES" = "--issues" ]; then
   echo "==> tickets"
@@ -104,9 +111,9 @@ fi
 
 echo "==> verifying (evidence, not assertions)"
 missing=0
+label_names=$(gh label list --repo "$REPO" --limit 100 --json name --jq '.[].name' 2>/dev/null || true)
 for label in ready-for-agent agent-working agent-done agent-needs-help agent-stuck; do
-  gh label list --repo "$REPO" --limit 100 --json name --jq '.[].name' 2>/dev/null \
-    | grep -Fxq "$label" || { echo "    MISSING label: $label"; missing=1; }
+  grep -Fxq "$label" <<<"$label_names" || { echo "    MISSING label: $label"; missing=1; }
 done
 [ "$missing" -eq 0 ] && echo "    labels: 5/5 present"
 
