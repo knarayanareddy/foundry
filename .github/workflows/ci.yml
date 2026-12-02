@@ -18,8 +18,24 @@ jobs:
           python-version: "3.12"
       - name: Lint + checks
         run: make lint
+      # A red test used to say only "exit code 2" — `make` reports 2 for any
+      # recipe failure and this repo's job logs are not readable through the
+      # API (the log endpoint redirects to a blob host and returns EOF from
+      # some networks). Annotations travel with the check run, so the failing
+      # test names are lifted into them: a flake nobody can read is a flake
+      # nobody can fix.
       - name: Tests (product + runner harness, offline)
-        run: make test
+        run: |
+          set +e
+          out=$(make test 2>&1)
+          rc=$?
+          set -e
+          printf '%s\n' "$out" | tail -n 120
+          if [ "$rc" -ne 0 ]; then
+            printf '%s\n' "$out" | grep -E '^(FAIL|ERROR):|^Ran [0-9]+ tests|^FAILED' \
+              | head -n 20 | sed 's/^/::error title=test failure::/'
+            exit "$rc"
+          fi
       - name: Simulated factory runs produce evidence
         run: make simulate
       - name: KPI aggregation over fresh evidence
