@@ -39,14 +39,14 @@ def evals(root: str = ".") -> str:
             cell(esc(detail), "dim"),
             num(count(metrics.get("tokens"))),
             num(money(metrics.get("cost_usd"))),
-            cell(str(metrics.get("fix_rounds", "—"))),
+            cell(str(metrics.get("fix_rounds", "-"))),
             num(secs(metrics.get("duration_seconds"))),
         ))
     drift = view.get("drift") or []
     body = [
         head("Evals",
              "The frozen case set, scored now, against a recorded baseline. These are simulated "
-             "runs: this measures the harness against its own contract, not a model's skill.",
+             "runs: this measures the harness against its own contract, not a model’s skill.",
              action=button("Score now", "evals", kind="primary")),
         strip([
             metric("cases", str(totals.get("cases", 0)), "frozen fixtures", ""),
@@ -65,11 +65,11 @@ def evals(root: str = ".") -> str:
              ("tokens", "num"), ("cost", "num"), ("rounds", "num"), ("wall clock", "num")],
             rows, empty="no cases found"), flush=True,
             foot=("baseline drift: " + esc("; ".join(drift))) if drift else
-                 "no baseline drift — the recorded numbers still hold"),
+                 "no baseline drift: the recorded numbers still hold"),
         '<div class="grid g2" style="margin-top:14px">',
         panel("What is scored, and what is not", (
-            '<div class="body muted" style="line-height:1.75;font-size:11.5px">'
-            "<b>Scored:</b> the contract — outcome, gate decisions, budget ceiling, fix rounds, "
+            '<div class="body prose" >'
+            "<b>Scored:</b> the contract: outcome, gate decisions, budget ceiling, fix rounds, "
             "both hash chains, and the presence of a PR body that tells the truth.<br><br>"
             "<b>Not scored:</b> wall-clock. These runs are simulated; a 0.1 s duration would be "
             "theatre. The column is shown because hiding a measurement is worse than a small one.<br><br>"
@@ -110,7 +110,7 @@ def review(root: str = ".") -> str:
             '<textarea id="diff-text" spellcheck="false" rows="14" style="min-height:220px" placeholder="diff --git a/x b/x&#10;--- a/x&#10;+++ b/x&#10;@@ -0,0 +1,1 @@&#10;+print(1)"></textarea></label>'
             '<div class="row"><button class="btn primary" id="review-paste">Review this diff</button>'
             '<label class="row" style="gap:6px"><input type="checkbox" id="review-json"> '
-            '<span class="muted" style="font-size:11px">machine-readable</span></label>'
+            '<span class="muted" >machine-readable</span></label>'
             '<span id="review-state" class="muted"></span></div>'
             '<div id="review-out" style="margin-top:12px"></div>'
             '<div class="hint">Pasted diffs are reviewed in-process. Nothing is written to disk, '
@@ -139,7 +139,7 @@ def review(root: str = ".") -> str:
 # ── 12 evidence ────────────────────────────────────────────────────────
 def evidence(root: str = ".", tab: str = "chains") -> str:
     """The audit view. Tabs because the three questions — does it verify, what was
-    sealed, what was decided — are asked at different times by different people."""
+    sealed, what was decided: are asked at different times by different people."""
     info = data.evidence(root)
     chains = info["chains"]
     no_chain = sum(1 for c in chains if not c["has_ledger"])
@@ -186,7 +186,7 @@ def evidence(root: str = ".", tab: str = "chains") -> str:
         body.append('<div class="grid g2">')
         body.append(panel("Sealed exports", pre("\n".join(info["sealed"]) or "nothing sealed"),
                           foot="sealed exports carry their own digest"))
-        body.append(panel("Live (G4)", pre("\n".join(info["live"]) or "no G4 artifacts — run the G4 jobs"),
+        body.append(panel("Live (G4)", pre("\n".join(info["live"]) or "no G4 artifacts: run the G4 jobs"),
                           action=button("G4 board", "g4", kind="sm")))
         body.append("</div>")
     else:
@@ -203,7 +203,7 @@ def security(root: str = ".", tab: str = "patterns") -> str:
         if isinstance(entry, dict):
             allow_rows.append(row(cell(esc(entry.get("pattern", "?"))[:70], "mono"),
                                   cell(esc(entry.get("reason", entry.get("why", ""))), "muted"),
-                                  cell(esc(entry.get("paths", entry.get("path", "—"))), "dim")))
+                                  cell(esc(entry.get("paths", entry.get("path", "-"))), "dim")))
     active = tab if tab in ("patterns", "allowlist", "scans") else "patterns"
     tabbar = tabs([
         (f'Patterns <span class="badge">{len(info["patterns"])}</span>',
@@ -216,8 +216,8 @@ def security(root: str = ".", tab: str = "patterns") -> str:
 
     body = [
         head("Security",
-             "The scanner that stands between a secret and a commit. High-confidence shapes block; "
-             "entropy is a hint; the allowlist is a decision someone signed their name to.",
+             "The scanner that stands between a secret and a commit. High-confidence shapes block, "
+             "entropy is a hint, and the allowlist is a decision someone signed their name to.",
              crumb="Prove / Security",
              action=button("Scan the diff", "scan", kind="primary"), tabbar=tabbar),
         strip([
@@ -235,7 +235,7 @@ def security(root: str = ".", tab: str = "patterns") -> str:
             f'<div class="row" style="justify-content:space-between;padding:8px 0;'
             f'border-bottom:1px solid var(--border)"><span class="mono">{esc(p)}</span>'
             f'{tag("masked on report", "plain")}</div>' for p in info["patterns"])
-            + '<div class="hint">A match is never echoed back in full — the report shows a masked '
+            + '<div class="hint">A match is never echoed back in full: the report shows a masked '
               'form, so a finding cannot leak the thing it found.</div>'))
     elif active == "allowlist":
         body.append(panel("Allowlist", table(
@@ -247,5 +247,5 @@ def security(root: str = ".", tab: str = "patterns") -> str:
             f'<div style="padding:5px 0;border-bottom:1px solid var(--border)" class="mono dim">'
             f'{esc(name)}</div>' for name in info["evidence"])
             or empty("no scan artifacts yet", "scan the diff"), flush=True,
-            foot="evidence/security/ — one file per scan"))
+            foot="evidence/security/: one file per scan"))
     return "".join(body)

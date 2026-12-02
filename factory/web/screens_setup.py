@@ -42,7 +42,7 @@ def setup(root: str = ".") -> str:
               command="python3 --version"),
         _step("02", "Forge credentials", ("ok", "token present") if token_set else ("warn", "not set"),
               "GH_TOKEN or GITHUB_TOKEN. Without one the factory runs against the local stub "
-              "forge — every offline feature works, and nothing touches GitHub.",
+              "forge: every offline feature works, and nothing touches GitHub.",
               command="gh auth login   # or: export GH_TOKEN=…"),
         _step("03", "Agent CLI", ("ok", agent["name"]) if agent else ("warn", "none on PATH"),
               "A tick needs a coding agent. Offline simulation does not.",
@@ -56,14 +56,14 @@ def setup(root: str = ".") -> str:
               "factory/gates/quality-gate.md is the contract the gate enforces.",
               command="ls factory/gates/"),
         _step("06", "Workflows", ("ok", f"{len(workflows)} installed") if workflows else ("bad", "none"),
-              ", ".join(workflows) or "no .github/workflows — nothing can tick",
+              ", ".join(workflows) or "no .github/workflows: nothing can tick",
               command="ls .github/workflows"),
         _step("07", "Evidence directories",
               ("ok", "all present") if dirs_ok else ("warn", "some missing"),
               ", ".join(f"{d['name']}{'' if d['exists'] else ' (missing)'}" for d in info["evidence_dirs"]),
               command="make simulate"),
         _step("08", "Branch protection", ("warn", "unchecked"),
-              "Governance §5 says main is protected. This checks it against the live ruleset — "
+              "Governance §5 says main is protected. This checks it against the live ruleset: "
               "it needs an admin token to read, so it can honestly fail.",
               action=button("Check", "protect-check", kind="sm"),
               command="make protect-check"),
@@ -76,7 +76,7 @@ def setup(root: str = ".") -> str:
     body = [
         head("Setup",
              "Nine steps from a clone to a working loop. Each state below was checked on this "
-             "request — a tick with no reason behind it would be decoration.",
+             "request: a tick with no reason behind it would be decoration.",
              action=button("Doctor", "doctor", kind="primary")),
         strip([
             metric("ready profiles", f"{len(ready)}/{len(info['profiles'])}", "agent + forge + policy",
@@ -94,10 +94,10 @@ def setup(root: str = ".") -> str:
             [row(cell(e["name"], "mono"),
                  raw(tag("set", "ok") if e["set"] else tag("absent", "plain")))
              for e in env], empty="no environment variables inspected"), flush=True,
-            foot="names only — the UI never reads a value"),
+            foot="names only: the UI never reads a value"),
         panel("Profiles", table(
             [("profile", ""), ("agent", ""), ("problems", "num")],
-            [row(cell(p.get("name", "?"), "mono"), cell(p.get("agent", "—")),
+            [row(cell(p.get("name", "?"), "mono"), cell(p.get("agent", "-")),
                  num(str(len(p.get("problems") or []))
                      if not p.get("ok") else "0"))
              for p in info["profiles"]], empty="no profiles in deploy/profiles"), flush=True),
@@ -106,7 +106,7 @@ def setup(root: str = ".") -> str:
             [row(raw(a(f"/jobs/{j['id']}", j.get("name", "?")), "mono"),
                  cell(ago(time.strftime('%Y-%m-%dT%H:%M:%S+00:00',
                                         time.gmtime(j.get("ended") or j.get("started") or 0))), "dim"),
-                 cell(str(j.get("rc")) if j.get("rc") is not None else "—"))
+                 cell(str(j.get("rc")) if j.get("rc") is not None else "-"))
              for j in jobs.recent(root, 6)], empty="nothing yet"), flush=True),
         "</div></div>",
     ]
@@ -127,7 +127,7 @@ def jobs_page(root: str = ".", job_id: str = "") -> str | None:
                             f'{esc(job.get("log_text", ""))}</pre></div>',
                   meta=job.get("status", "")),
             panel("Audit", pre("\n".join(
-                f'{e.get("ts", "")}  {e.get("event", "")}  {e.get("job", "")}  rc={e.get("rc", "—")}'
+                f'{e.get("ts", "")}  {e.get("event", "")}  {e.get("job", "")}  rc={e.get("rc", "-")}'
                 for e in jobs.read_audit(root, 200) if e.get("job") == job["id"]) or "no audit lines")),
         ]
         return "".join(body)
@@ -138,7 +138,7 @@ def jobs_page(root: str = ".", job_id: str = "") -> str | None:
                 raw(tag(j.get("status", "?"), {"ok": "ok", "failed": "bad",
                                                 "running": "warn", "timeout": "bad"}.get(
                     j.get("status", ""), "plain"))),
-                cell(str(j.get("rc")) if j.get("rc") is not None else "—"),
+                cell(str(j.get("rc")) if j.get("rc") is not None else "-"),
                 num(f'{j.get("duration") or 0:.2f}s'),
                 cell(esc(" ".join((j.get("argv") or [])[1:])[:90]), "dim mono"))
             for j in runs_list]
@@ -159,6 +159,6 @@ def jobs_page(root: str = ".", job_id: str = "") -> str | None:
             foot="parameters are validated against whitelists read from disk (profiles, run ids)"),
         panel("Audit trail", pre("\n".join(
             f'{e.get("ts", "")}  {e.get("event", "")}  {e.get("name") or e.get("file") or ""}  '
-            f'rc={e.get("rc", "—")}' for e in audit[:40]) or "no audit lines")),
+            f'rc={e.get("rc", "-")}' for e in audit[:40]) or "no audit lines")),
     ]
     return "".join(body)
