@@ -1,0 +1,14 @@
+{
+  "agent": "stub",
+  "team": "solo",
+  "forge": "stub",
+  "token_budget": null,
+  "budget_warn_fraction": 0.8,
+  "policy_dir": null,
+  "authz_file": null,
+  "evidence_dir": "evidence/runs",
+  "checks_command": "python3 -m unittest discover -s tests -q",
+  "max_fix_rounds": 2,
+  "sealed_dir": null,
+  "notes": "Offline simulation (make simulate): stub agent, stub forge, no budget ceiling. Must never fail on cost or need credentials. Journal + ledger still written — the evidence discipline does not depend on the profile."
+}

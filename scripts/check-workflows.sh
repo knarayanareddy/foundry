@@ -18,6 +18,18 @@ for wf in .github/workflows/*.yml; do
       echo "$wf: runs the factory but grants no 'contents: write' (the runner pushes)"; fail=1; }
     grep -qE '^\s+(GH_TOKEN|GITHUB_TOKEN):' "$wf" || {
       echo "$wf: runs the factory but sets no GH_TOKEN/GITHUB_TOKEN ('gh' would be unauthenticated)"; fail=1; }
+    # A tick with no --profile silently runs with the hardcoded gates only:
+    # no budget ceiling, no policy engine, no role model. That is D4 in
+    # deliveries/2026-12-02-upgrade-assessment.md — the controls existed and
+    # the live path did not use them. The named profile must also exist.
+    tick_line=$(grep -E 'factory\.runner\.runner tick' "$wf" | head -1)
+    profile=$(printf '%s' "$tick_line" | grep -oE -- '--profile[ =]+[A-Za-z0-9_-]+' | head -1 \
+              | sed -E 's/--profile[ =]+//') || true
+    if [ -z "${profile:-}" ]; then
+      echo "$wf: runs 'tick' with no --profile (budget/policy/authz are off in the live path)"; fail=1
+    elif [ ! -f "deploy/profiles/$profile.json" ]; then
+      echo "$wf: 'tick --profile $profile' names a profile that does not exist in deploy/profiles/"; fail=1
+    fi
   fi
   if [ "$STRICT" = 1 ]; then
     grep -E 'uses: .+@v[0-9]' "$wf" | grep -v '#' && { echo "$wf: unpinned action (tag, not SHA)"; fail=1; }

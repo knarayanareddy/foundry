@@ -1,0 +1,15 @@
+{
+  "agent": "claude",
+  "team": "solo",
+  "forge": "gh",
+  "token_budget": 120000,
+  "budget_warn_fraction": 0.8,
+  "policy_dir": "factory/policy",
+  "authz_file": "factory/authz/roles.json",
+  "evidence_dir": "evidence/runs",
+  "checks_command": "python3 -m unittest discover -s tests -q",
+  "max_fix_rounds": 2,
+  "sealed_dir": "evidence/sealed",
+  "notes": "GitHub Actions BEFORE a live identity provider exists (R-022 bootstrap). Identical to the `ci` profile except the operator-token gate: budget (120k), policy (factory/policy), authz (factory/authz/roles.json) and the scan gate are all ON, so the first live run is metered and policy-checked. The token gate is the one control that cannot be satisfied here — `tick` needs `.factory/operator-token.json`, and an ephemeral Actions runner has nowhere to keep one, so requiring it would refuse every first tick (verified: `--profile ci` refuses on this repo today). Admission is still owner-only (authz) and a token never grants merge. Switch the workflow to `--profile ci` once a realm is live and the token can be delivered per-run; that flip is the operator's attestation, not a code change.",
+  "require_operator_token": false
+}

@@ -38,7 +38,14 @@ CREATE INDEX IF NOT EXISTS idx_entries_date ON entries(entry_date);
 
 
 def _utcnow() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    # Microsecond precision: the digest-idempotency spec's red tests write an
+    # entry and its digest within the same wall-clock second, and second
+    # truncation made "entry newer than digest" undetectable (watermark ==
+    # digest stamp -> the documented tie rule fired on every late entry).
+    # Mixed precision still sorts lexicographically == chronologically:
+    # "+00:00" (0x2B) < "." (0x2E), so a second-precision stamp ordering before
+    # any microsecond stamp of the same second is exactly right.
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 @dataclass(frozen=True)
@@ -121,6 +128,18 @@ class Store:
         else:
             rows = self._conn.execute("SELECT * FROM entries ORDER BY id").fetchall()
         return [self._row_to_entry(r) for r in rows]  # type: ignore[misc]
+
+    def max_entry_created_at(self, entry_date: str) -> str | None:
+        """Read-only watermark helper for the digest idempotency spec (T1).
+
+        Returns the newest `entries.created_at` for one day, or None when the
+        day has no entries. `created_at` is UTC ISO-8601 at second precision,
+        so lexicographic comparison is chronological (pinned by test).
+        """
+        row = self._conn.execute(
+            "SELECT MAX(created_at) FROM entries WHERE entry_date=?", (entry_date,)
+        ).fetchone()
+        return row[0] if row and row[0] else None
 
     # ---- digests ---------------------------------------------------------
     def save_digest(self, digest_date: str, body: str) -> Digest:

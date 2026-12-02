@@ -1,0 +1,7 @@
+{
+  "rates": {
+    "claude-sonnet-4-5": 0.009,
+    "claude-haiku-4-5": 0.001
+  },
+  "notes": "Reported USD per 1k tokens, used by budget.py to price agent-reported usage when the agent reports tokens but no cost_usd (R-014 reported-usage caveat unchanged). Unpriced models degrade to the agent-reported cost and the ledger shows it. List prices as of 2026-12; refresh when your contract changes."
+}

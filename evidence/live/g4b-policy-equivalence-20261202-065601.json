@@ -1,0 +1,544 @@
+{
+  "artifact": "g4b-policy-equivalence",
+  "cases": [
+    {
+      "action": "admit",
+      "agree": true,
+      "context_sha": "d4eabf083dd13513",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "admit",
+      "agree": true,
+      "context_sha": "6c8de2ed24583598",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "admit",
+      "agree": true,
+      "context_sha": "0dccef0ba5b069a0",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "admit",
+      "agree": true,
+      "context_sha": "b997c365d0af4e0e",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "admit",
+      "agree": true,
+      "context_sha": "728fe164ac5481a3",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "admit",
+      "agree": true,
+      "context_sha": "e3b963c451386c92",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "admit",
+      "agree": true,
+      "context_sha": "7b45f00d6d0451b3",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "admit",
+      "agree": true,
+      "context_sha": "0d05716330c01863",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "admit",
+      "agree": true,
+      "context_sha": "5792974ab030fb5a",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "admit",
+      "agree": true,
+      "context_sha": "86ee2149793f4c0f",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "admit",
+      "agree": true,
+      "context_sha": "53b1f1cbd941c36a",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "admit",
+      "agree": true,
+      "context_sha": "2ebf13858a72caa9",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "stage",
+      "agree": true,
+      "context_sha": "fa525f5723b5352e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "stage",
+      "agree": true,
+      "context_sha": "337257c2d93f6308",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "stage",
+      "agree": true,
+      "context_sha": "54f206299e8d9093",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "stage",
+      "agree": true,
+      "context_sha": "699181ee1ffcce5c",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "stage",
+      "agree": true,
+      "context_sha": "6d97ef5bb552476a",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "stage",
+      "agree": true,
+      "context_sha": "d1ba030cb623f76e",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "stage",
+      "agree": true,
+      "context_sha": "6abc4511b5c59e24",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "stage",
+      "agree": true,
+      "context_sha": "729fbedeeb264be1",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "stage",
+      "agree": true,
+      "context_sha": "63b97e191e045c20",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "67e4ee273aecf07b",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "6c714802d1b7ae68",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "e581696ad6a7c1df",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "df51682ba4e4a8be",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "49456deab86b2ea6",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "05ee71ea9223e309",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "939263c4d0bfd8be",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "178f239efc7cc1ca",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "d57e6e5b80788d4d",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "43cd819409038397",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "a473b54a8b339925",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "653f61ff37bf75e6",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "275311f368f8e95f",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "507953920cc12692",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "push",
+      "agree": true,
+      "context_sha": "ee03e52e471464b5",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "44a2f90258426d58",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "2a9074fbf6358ed2",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "a3bf63feaf4c518e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "dc006c711f4fdb92",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "d1daf52a64749fe0",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "a3bf63feaf4c518e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "85eac81b71a747ea",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "b6e496db4ad0eadf",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "a3bf63feaf4c518e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "daa8f7a1402cae8f",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "8e302d960225037e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "a3bf63feaf4c518e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "af18e78eac8a179c",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "f57ad93fd046927e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "a3bf63feaf4c518e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "f343b73ffece6ddc",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "bfbe19f36a71e126",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "a3bf63feaf4c518e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "6d9f01d1ca97ae37",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "b5295e2920ae3038",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "a3bf63feaf4c518e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "900cfc61c3ae8132",
+      "effect_json": "escalate",
+      "effect_opa": "escalate"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "8343e20a715a82a9",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "a3bf63feaf4c518e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "15be8c9b38c5e992",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "227a5433ebb74d17",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "a3bf63feaf4c518e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "4c914620a38b0c8c",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "da18480d1f70734f",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "a3bf63feaf4c518e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "5a69139833c63abb",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "b2717a938c3fe5b6",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "tool_call",
+      "agree": true,
+      "context_sha": "a3bf63feaf4c518e",
+      "effect_json": "allow",
+      "effect_opa": "allow"
+    },
+    {
+      "action": "merge_pr",
+      "agree": true,
+      "context_sha": "44136fa355b3678a",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "merge_pr",
+      "agree": true,
+      "context_sha": "c5e14b1e2acf9a8a",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "frobnicate",
+      "agree": true,
+      "context_sha": "44136fa355b3678a",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    },
+    {
+      "action": "stage",
+      "agree": true,
+      "context_sha": "44136fa355b3678a",
+      "effect_json": "deny",
+      "effect_opa": "deny"
+    }
+  ],
+  "g4b_next_step": "flip policy_backend: shadow on the vm/k8s profiles; a week of ZERO shadow disagreements is the cutover gate to `opa` (evidence/live/README.md, G4b)",
+  "generated_at": "2026-12-02T06:56:01Z",
+  "inputs": {
+    "note": "the harness adds a full-vocabulary fixture policy on top of the shipped set (built in a temp dir)",
+    "policy_digest": {
+      "admission.json": "123d7cd229128502289123f500ef7321dd04944ea00a7e556269bd18047a97c1",
+      "budget.json": "7feb846d6ac92be0ccc4d5cc58061671d7d25d60468652d11350ec768434c9e4",
+      "paths.json": "9c7388a57635101a760cfda7b18c4c5b41f71550172c6f894dbfb62a7237a00b",
+      "stages.json": "72ad87477040b04eda16fcabc62701c387c730ff5785ab0fe87badd0ad7b5ef2",
+      "tools.json": "9a57b308e57828808bc35450a047ce3174650341ae9e3e59a7b41c55653ca2c8"
+    },
+    "policy_dir": "/home/user/foundry-github/factory/policy",
+    "rego_digest": {
+      "foundry.rego": "81604d82cf7b6b89e97d76bebbc531f61b3963e402bef18b47acc47cf578f86b"
+    },
+    "rego_dir": "/home/user/foundry-github/factory/runner/rego"
+  },
+  "matrix": {
+    "agreements": 73,
+    "checked": 73,
+    "disagreements": 0,
+    "threshold": 70
+  },
+  "opa": {
+    "binary": "/home/user/tools/opa",
+    "version": "Version: 1.4.0\nBuild Commit: 8b0720247e65b97fe7715ca15682fee4040df4d1\nBuild Timestamp: 2025-05-01T15:01:50Z\nBuild Hostname: \nGo Version: go1.24.0\nPlatform: linux/amd64\nRego Version: v1\nWebAssembly: unavailable"
+  },
+  "verdict": "EQUIVALENT"
+}

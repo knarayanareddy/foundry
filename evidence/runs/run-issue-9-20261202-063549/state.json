@@ -1,0 +1,33 @@
+{
+  "agent": {
+    "version": "stub"
+  },
+  "base_sha": "sha-main-0",
+  "budget": {
+    "charges": [
+      {
+        "cost_usd": 0.0,
+        "stage": "wisdom",
+        "tokens": 0
+      }
+    ],
+    "cost_usd": 0.0,
+    "fraction": null,
+    "limit_tokens": null,
+    "spent_tokens": 0,
+    "status": "ok"
+  },
+  "outcome": "agent-needs-help",
+  "prompts": {
+    "wisdom": "26fa7a7fad597938"
+  },
+  "run_id": "run-issue-9-20261202-063549",
+  "stages": {
+    "claim": "2026-12-02T06:35:49+00:00",
+    "finish": "2026-12-02T06:35:49+00:00",
+    "investigate": "2026-12-02T06:35:49+00:00",
+    "provenance": "2026-12-02T06:35:49+00:00"
+  },
+  "started_at": "2026-12-02T06:35:49+00:00",
+  "ticket": 9
+}

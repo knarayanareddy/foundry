@@ -1,0 +1,20 @@
+{
+  "entries": [
+    {
+      "pattern": "sk-ant-test|sk-test|test-key|fixture-key",
+      "reason": "Test fixtures and self-generated OIDC keys in factory/runner/test/ and tests/ are base64 blobs by design; the scanner must not flag our own test artifacts (R-019). Real keys never match these patterns."
+    },
+    {
+      "pattern": "ghp_x|gho_x|sk-ant-k\\b|GITHUB_TOKEN=ghp_",
+      "reason": "Credential-scrubbing unit tests (test_agent_credentials.py) use obviously fake tokens; allowlisted by reason, reported in the ledger as waived."
+    },
+    {
+      "pattern": "ghp_[A-Za-z0-9]{20,}|-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|https://[^/\\s]+:[^/\\s]+@",
+      "paths": [
+        "factory/runner/test/test_scan.py"
+      ],
+      "reason": "The scan gate's OWN tests plant a token, a PEM header and a URL with credentials to prove each rule fires. Scoped to that one file on purpose: the same shapes anywhere else still deny (see test_scope_does_not_waive_other_paths)."
+    }
+  ],
+  "notes": "R-019 allowlist: entries carry a pattern and a MANDATORY reason. An allowlisted finding is suppressed from the verdict but still reported (allowlisted: true) in the run's ledger event - the audit trail keeps the fact that something matched and was consciously waived. A malformed allowlist fails the scan loud (ScanError), never silently disables it. Entries may carry an optional 'paths' list of fnmatch globs, which scopes the waiver to those files: a fixture is named, a pattern is not blinded. A scoped entry waives a finding only when the diff line's path matches one of its globs."
+}

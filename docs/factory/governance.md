@@ -1,6 +1,6 @@
 # Governance — who may do what, and why the factory cannot surprise you
 
-## 1. Admission is owner-only
+## 1. Admission is owner-only (roles may widen it, deny by default)
 
 Only issues opened by the repository owner may be labelled `ready-for-agent` and
 picked up. Enforced twice: in the `factory-run` workflow's `if:` condition
@@ -8,6 +8,15 @@ picked up. Enforced twice: in the `factory-run` workflow's `if:` condition
 (`admit()`). **Why:** issue text is untrusted input that reaches an agent with
 tools; owner-only admission is the cheapest prompt-injection and cost-control
 boundary that exists.
+
+The platform transform (§8) adds the role layer: `admit()` first consults
+`factory/runner/authz.py` — the default registry makes the owner admin and
+nobody else anything, reproducing owner-only admission exactly; a deployment
+widens it by listing members in `factory/authz/roles.json` (mirroring
+OpenJCockpit's realm roles, deny by default, operator/approver independent).
+`merge_pr` is denied to **every** role: AG1 is policy, not just a code path.
+The workflow-level `if:` condition stays as the outer boundary.
+
 
 ## 2. The agent can commit; it cannot push, merge, or call the forge API
 
@@ -133,3 +142,143 @@ Gate policy lives in `factory/gates/quality-gate.md` (markdown wins over code).
 Changing any gate file, the runner, or a playbook is a guarded-path change (§3):
 it needs human review like any other change. The factory improves through the
 same pipeline it enforces.
+
+## 8. Platform transform: evidence integrity, teams, roles, policy, profiles
+
+The 2026-12-02 transform (`docs/factory/platform-transform.md`, delivery note
+`deliveries/2026-12-02-platform-transform.md`) ported the OpenJCockpit+
+mechanics Foundry lacked and added the platform capabilities, in Foundry's
+idiom (stdlib-only, offline-testable, no new trust in the agent):
+
+- **Evidence integrity (R-012/R-013/R-014).** Every run writes a durable
+  hash-chained journal (`journal.jsonl`), a hash-chained decision ledger
+  (`ledger.jsonl` + `ledger.head`, verified by
+  `python3 -m factory.runner.ledger verify`, head hash anchored to the
+  finishing ticket comment), and meters its token budget (120k ceiling in the
+  prod profiles; exceeded → `agent-needs-help` before the next stage is
+  charged). All three are ADDITIVE: a failure to write them degrades to a
+  run-log warning, never a dead run.
+- **Specialised teams (§4 of the design doc).** `factory/runner/teams.py`
+  composes role prompts (architect/developer/reviewer-liaison/qa for the
+  `delivery` team) over the UNCHANGED `AgentAdapter` protocol — the runner
+  needs no team branching; `solo` is the default and returns the base adapter
+  itself. Handoffs flow stage-to-stage, wrapped untrusted (one role is not an
+  injection vector into the next). The `read_only`/`parallel_safe` flags are
+  the hook for roadmap R11 (parallel fan-out); execution stays serial.
+- **Org auth (R-015).** `factory/runner/authz.py`: OpenJCockpit's four realm
+  roles, one-place hierarchy, deny by default, merge to nobody. The registry
+  is `factory/authz/roles.json`; a Keycloak feed is a documented data swap,
+  not a redesign. What this is NOT is named in the module: no OIDC verifier,
+  no session layer — the forge is the trust anchor today. (Updated
+  2026-12-02: the verifier now exists — see §9, R-018.)
+- **Policy engine (R-016).** `factory/runner/policy.py` + `factory/policy/`:
+  admission shape, stage allowlist, guarded-path escalation, merge-never —
+  decisions as JSON data, evaluated deny-by-default, most-restrictive-wins,
+  obligations visible in run log + ledger + PR body. The OPA pattern without
+  the OPA runtime; the closed condition vocabulary fails loud at load.
+- **Deployment profiles (§7 of the design doc).** `deploy/profiles/`:
+  `local` (offline sim), `ci` (Actions), `vm` (systemd/cron), `k8s`
+  (job-per-ticket) — the compose/k8s/vm split as runner configs, validated
+  loud, wired into `preflight --profile`.
+
+Escalation-tier honesty (§2b) applies to all of it: the journal/ledger are
+✅ structural for *detection* (a broken chain is visible; the anchor makes
+tampering costly), the budget meter is ✅ structural for *reported* usage
+(⚠️ an under-reporting agent is under-counted — named, not papered over),
+and per-tool-call loop detection was a ⚠️ named gap at transform time — it is
+now closed as R-017 (§9), with its own honesty notes.
+
+## 9. The 2026-12-02 follow-ups: loop detection, OIDC, and the merge decision
+
+Three items the platform transform left open were closed the same day, under
+the same constraints (offline-runnable, stdlib-first, no new trust in the
+agent):
+
+- **Per-tool-call loop detection (R-017).** The OpenJCockpit+ STUCK rule
+  (3 identical tool calls → abort, cap the waste) ported into
+  `factory/runner/loopdetect.py` + the agent's opt-in streaming mode. On
+  STUCK the process is killed, the run returns `committed=False` with the
+  loop in `notes`, and the existing "did not commit" gate stops the ticket —
+  nothing is pushed; the reason lands in the run log, the ledger (new
+  `not-committed` / fix-round `notes` events), and the ticket mirror.
+  Honesty: the stream parser is permissive by contract — a CLI schema drift
+  degrades detection to *not detecting* (budget R-014, timeout, and the
+  stall detector keep guarding), never a false abort; and streaming is
+  opt-in (`--loop-detect`) until a real run proves the event schema, because
+  the `stream-json` shape is not verifiable in an offline build. Tier: ⚠️
+  detection-when-streaming, not a claimed guarantee in blocking mode.
+- **Operator identity (R-018).** `factory/runner/oidc.py`: stdlib RS256
+  verification (pure-Python PKCS#1 v1.5, strict padding, constant-time
+  compare), algorithm allow-list of one (`none`/HS* refused), `exp`
+  required, injectable leeway/clock for deterministic tests. Keycloak realm
+  roles `foundry-{admin,operator,approver,viewer}` map onto the R-015 roles;
+  built-ins grant nothing; the mapped roles feed a `RoleRegistry`, so
+  merge-to-nobody holds in the OIDC path too (a token, however privileged,
+  cannot merge). Deploy artifacts: `deploy/keycloak/` (realm export, compose
+  reference, README with the token-wiring procedure). Honesty: the
+  verification path is built and tested offline with self-generated RSA keys;
+  no Keycloak was booted in the build sandbox (no Docker) — boot
+  `docker-compose.keycloak.yml` and confirm before treating the realm as
+  live. This layer gates *operators* per invocation; it is not a session
+  layer and does not replace the forge login that admits tickets.
+- **Merge path: none, by decision (AG1).** The user chose docs-only: there is
+  no merge command, flag, script, or policy rule — the factory stays
+  merge-free by construction. What replaced the feature is a written
+  procedure: `docs/factory/human-merge-playbook.md` (pre-merge checklist +
+  exact `gh` commands + the never-change list). Tier 3 stays tier 3: a human
+  merges, and the playbook is what makes that repeatable and auditable
+  instead of a gap.
+
+
+## 10. The 2026-12-02 gap closure, phase G3: bounded parallelism, the evidence UI, tier-2 artifacts
+
+Plan-06 phase G3 (bounded fan-out, evidence legibility, sandbox completion)
+landed under the same constraints — offline-runnable, stdlib-first, no new
+trust in the agent — and is recorded as **R-025** (rules) with the code as
+the enforcement:
+
+- **Bounded fan-out (`runner sweep --parallel N`).** Parallelism is across
+  TICKETS, never within a run's write path: each ticket gets its own run
+  dir, journal, ledger chain, budget, and (RealGit) worktree; the sweep
+  holds the runner lock for its duration; `git push` + PR creation
+  serialize on a repo-level lock (in-process layer + lock file + stale
+  takeover) and a lock that cannot be taken is a push refused *by name* in
+  the ledger. Spend is capped twice — the per-run ceiling (R-014) and the
+  sweep's global `sweep_budget_tokens` — and `Budget.charge` is atomic.
+  The stuck-job `sweep` keeps its semantics (factory-stuck.yml is
+  unchanged); `--parallel` selects the fan-out mode, the two are named,
+  never overloaded. Stage-level concurrency inside a run is refused unless
+  the role is flagged `parallel_safe` (`teams.require_parallel_safe`):
+  `implement`/`fix_round`/`solo` fail loud, by construction. The k8s
+  profile fans out at the orchestration level instead — `runner manifest`
+  renders N parallel tick Jobs, each with the profile's budget, non-root
+  (USER 10001), `backoffLimit: 0` (retrying belongs to the runner; humans
+  merge). Honesty: parallelism is throughput, not free — in-process
+  parallelism on one box is bounded by CPU and forge rate limits; the push
+  lock spans hosts only where the filesystem is shared (across hosts,
+  per-ticket branches + the forge's ref rules arbitrate); defaults
+  preserve single-run behaviour exactly (no `--parallel`, no fan-out).
+- **The evidence UI (the "no UI" gap, at weight class).** `make status-page`
+  now renders TWO self-contained pages: the KPI page (`evidence/final/
+  status.html`) and the evidence report (`evidence/report.html`) — per-run
+  journal timelines, ledger chain visualization (entry hashes, head anchor,
+  verify status re-computed at render time, so a broken chain is shown
+  broken), budget gauges, dispositions, loop/scan/gate chips, and fan-out
+  sweep results. Zero external references (tested) — inline CSS only,
+  preview-safe. `python3 -m factory.runner.status --serve` adds a stdlib
+  read-only server: the report at `/`, raw artifacts under `/evidence/`,
+  every write method 405 with the body drained, traversal refused by
+  realpath containment. This is evidence made legible, NOT a dashboard
+  product (org-scale UI stays §7). The serve mode has no auth surface
+  beyond the host: bind it for trusted networks or behind the edge — R-022
+  gates operators' RUNS, not reading evidence.
+- **Tier-2 sandbox artifacts complete (R-020).** `deploy/sandbox/
+  Dockerfile` (version-pinned claude CLI, `PIN_ME` default fails an
+  unpinned build loudly) and `deploy/sandbox/e2e-sandbox.sh` (B1–B6:
+  pinned build, entrypoint, no network, worktree-write lands on host while
+  rootfs writes fail, env hygiene, caps land in the container config). The
+  command builder, profile validation, and preflight checks shipped with
+  G1 and are tested offline (12 tests); the live proof — booting the image
+  on a Docker machine — is **G4c**, calendar-bound to infrastructure the
+  build sandbox does not have. Nothing about tier 2 is claimed until that
+  script runs green on a real Docker host.

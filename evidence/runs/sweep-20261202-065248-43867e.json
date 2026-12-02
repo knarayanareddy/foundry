@@ -1,0 +1,51 @@
+{
+  "errors": [],
+  "outcome": "done",
+  "parallel": 3,
+  "started_epoch": 1796194368.4342906,
+  "sweep_budget": {
+    "charges": [
+      {
+        "cost_usd": 0.0,
+        "stage": "wisdom",
+        "tokens": 0
+      },
+      {
+        "cost_usd": 0.0,
+        "stage": "wisdom",
+        "tokens": 0
+      },
+      {
+        "cost_usd": 0.0,
+        "stage": "wisdom",
+        "tokens": 0
+      },
+      {
+        "cost_usd": 0.0,
+        "stage": "build",
+        "tokens": 0
+      },
+      {
+        "cost_usd": 0.0,
+        "stage": "build",
+        "tokens": 0
+      },
+      {
+        "cost_usd": 0.0,
+        "stage": "build",
+        "tokens": 0
+      }
+    ],
+    "cost_usd": 0.0,
+    "fraction": 0.0,
+    "limit_tokens": 60000,
+    "spent_tokens": 0,
+    "status": "ok"
+  },
+  "sweep_id": "sweep-20261202-065248-43867e",
+  "tickets": {
+    "901": "agent-done",
+    "902": "agent-done",
+    "903": "agent-done"
+  }
+}

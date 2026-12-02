@@ -1,0 +1,19 @@
+{
+  "agent": "claude",
+  "team": "solo",
+  "forge": "gh",
+  "token_budget": 120000,
+  "budget_warn_fraction": 0.8,
+  "policy_dir": "factory/policy",
+  "authz_file": "factory/authz/roles.json",
+  "evidence_dir": "evidence/runs",
+  "checks_command": "python3 -m unittest discover -s tests -q",
+  "max_fix_rounds": 2,
+  "sealed_dir": "evidence/sealed",
+  "notes": "Job-per-ticket (OpenJCockpit's k8s overlays): the cluster owns CPU/memory limits and restart policy; the runner owns the state machine. Each job is ephemeral, so the ticket mirror + ledger head anchor are the durable evidence. Non-root containers per OpenJCockpit's USER 10001 discipline. R-022 gate: ticks are refused until `.factory/operator-token.json` exists with a verified operator token — run `python3 -m factory.runner.oidc login --profile k8s` (or point token_file/oidc_jwks at your own IdP); set require_operator_token=false only for offline experiments.",
+  "require_operator_token": true,
+  "token_file": ".factory/operator-token.json",
+  "oidc_jwks": "http://localhost:8080/realms/foundry/protocol/openid-connect/certs",
+  "oidc_issuer": "http://localhost:8080/realms/foundry",
+  "oidc_audience": "foundry-runner"
+}

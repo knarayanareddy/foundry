@@ -1,0 +1,45 @@
+{
+  "policies": [
+    {
+      "id": "tools-baseline-allow",
+      "action": "tool_call",
+      "when": {},
+      "effect": "allow",
+      "reasons": ["tool calls are observable; the denies below are defence in depth (R-016/R-023)"],
+      "obligations": []
+    },
+    {
+      "id": "tools-deny-agent-push",
+      "action": "tool_call",
+      "when": {"tool_is": "Bash", "tool_args_match": "*git push*"},
+      "effect": "deny",
+      "reasons": ["the agent must not push — the runner pushes (R-004 deny list; policy layer is the second line)"],
+      "obligations": []
+    },
+    {
+      "id": "tools-deny-agent-merge",
+      "action": "tool_call",
+      "when": {"tool_is": "Bash", "tool_args_match": "*gh pr merge*"},
+      "effect": "deny",
+      "reasons": ["AG1: a human merges; no tool call, however issued, may merge (R-015/R-023)"],
+      "obligations": []
+    },
+    {
+      "id": "tools-deny-gh-api",
+      "action": "tool_call",
+      "when": {"tool_is": "Bash", "tool_args_match": "*gh api*"},
+      "effect": "deny",
+      "reasons": ["raw API writes bypass the runner's gates; the forge adapter is the only API surface"],
+      "obligations": []
+    },
+    {
+      "id": "tools-deny-destructive",
+      "action": "tool_call",
+      "when": {"tool_is": "Bash", "tool_args_match": "*rm -rf /*"},
+      "effect": "deny",
+      "reasons": ["destructive filesystem commands are refused at the policy layer too"],
+      "obligations": []
+    }
+  ],
+  "notes": "R-019-era tool-call PEP (plan G1d): evaluated by the streaming loop detector against every observed tool_use event while --loop-detect is on. DENY aborts the run exactly like a loop STUCK (kill, committed=False, ledger event gate/tool-policy). This is observe-and-abort, not pre-effect approval: the agent CLI executes its own tools; a true per-call PEP lands with the MCP server (G2c), where Foundry hosts the tools. Baseline allow is explicit because the engine is deny-by-default: a policy_dir WITHOUT this file denies every tool call in streaming mode (fail closed, loudly)."
+}

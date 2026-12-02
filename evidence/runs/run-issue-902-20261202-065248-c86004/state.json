@@ -1,0 +1,77 @@
+{
+  "agent": {
+    "version": "stub"
+  },
+  "base_sha": "sha-main-0",
+  "branch": "agent/issue-902-fan-out-demo-bravo",
+  "budget": {
+    "charges": [
+      {
+        "cost_usd": 0.0,
+        "stage": "wisdom",
+        "tokens": 0
+      },
+      {
+        "cost_usd": 0.0,
+        "stage": "build",
+        "tokens": 0
+      }
+    ],
+    "cost_usd": 0.0,
+    "fraction": null,
+    "limit_tokens": null,
+    "spent_tokens": 0,
+    "status": "ok"
+  },
+  "changed_files": [
+    "pulse/digest.py",
+    "tests/test_digest.py"
+  ],
+  "head_sha": "sha-3",
+  "outcome": "agent-done",
+  "pr": 102,
+  "prompts": {
+    "build": "bc07d885780a7078",
+    "wisdom": "e3a516e898369255"
+  },
+  "run_id": "run-issue-902-20261202-065248-c86004",
+  "stages": {
+    "build": "2026-12-02T06:52:48+00:00",
+    "checks": "2026-12-02T06:52:48+00:00",
+    "ci": "2026-12-02T06:52:48+00:00",
+    "claim": "2026-12-02T06:52:48+00:00",
+    "finish": "2026-12-02T06:52:48+00:00",
+    "investigate": "2026-12-02T06:52:48+00:00",
+    "pr": "2026-12-02T06:52:48+00:00",
+    "provenance": "2026-12-02T06:52:48+00:00",
+    "review": "2026-12-02T06:52:48+00:00",
+    "scan": "2026-12-02T06:52:48+00:00",
+    "sealed": "2026-12-02T06:52:48+00:00"
+  },
+  "started_at": "2026-12-02T06:52:48+00:00",
+  "sweep_budget": {
+    "charges": [
+      {
+        "cost_usd": 0.0,
+        "stage": "wisdom",
+        "tokens": 0
+      },
+      {
+        "cost_usd": 0.0,
+        "stage": "wisdom",
+        "tokens": 0
+      },
+      {
+        "cost_usd": 0.0,
+        "stage": "wisdom",
+        "tokens": 0
+      }
+    ],
+    "cost_usd": 0.0,
+    "fraction": 0.0,
+    "limit_tokens": 60000,
+    "spent_tokens": 0,
+    "status": "ok"
+  },
+  "ticket": 902
+}

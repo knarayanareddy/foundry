@@ -1,7 +1,7 @@
 # Foundry — one command per stage of the loop
 PY ?= python3
 
-.PHONY: help dev test lint ci simulate doctor seed digest kpi monitor status-page clean
+.PHONY: help dev test lint ci simulate doctor seed digest digest-stale kpi monitor status-page verify-ledger policy-equivalence shadow-audit g4-verify clean
 
 help:
 	@echo "make dev          run Pulse locally"
@@ -13,7 +13,12 @@ help:
 	@echo "make seed         demo data | make digest  generate today's digest"
 	@echo "make monitor      synthetic Pulse checks -> evidence/monitoring/"
 	@echo "make kpi          KPI table from evidence/runs/"
-	@echo "make status-page  self-contained status HTML -> evidence/final/"
+	@echo "make digest-stale idempotent digest (regenerates only when stale)"
+	@echo "make verify-ledger RUN=<run-id>  verify a run's audit ledger chain"
+	@echo "make status-page  KPI page -> evidence/final/ + evidence report -> evidence/report.html"
+	@echo "make policy-equivalence  G4b: JSON engine vs real opa -> evidence/live/ artifact (needs opa)"
+	@echo "make shadow-audit        G4b: audit the shadow week -> cutover-gate artifact"
+	@echo "make g4-verify           G4 board: PROVEN/OPEN per item from evidence/live/ artifacts (exit 0 = closed)"
 
 dev:
 	@test -n "$$PULSE_API_TOKEN" || (echo "set PULSE_API_TOKEN first"; exit 1)
@@ -59,8 +64,24 @@ monitor:
 kpi:
 	$(PY) -m factory.kpi
 
+digest-stale:
+	$(PY) -m pulse.jobs digest --if-stale
+
+verify-ledger:
+	@test -n "$(RUN)" || (echo "usage: make verify-ledger RUN=<run-id> (see evidence/runs/)"; exit 1)
+	$(PY) -m factory.runner.ledger verify evidence/runs/$(RUN)/ledger.jsonl
+
 status-page:
 	$(PY) scripts/status_page.py
+
+policy-equivalence:
+	$(PY) scripts/policy_equivalence.py
+
+shadow-audit:
+	$(PY) -m factory.shadowaudit
+
+g4-verify:
+	$(PY) -m factory.g4verify
 
 clean:
 	find . -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true

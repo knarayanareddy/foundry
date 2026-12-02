@@ -1,0 +1,10 @@
+{
+  "outcome": "agent-needs-help",
+  "run_id": "run-issue-8-20261202-062740",
+  "stages": {
+    "admission": "2026-12-02T06:27:40+00:00",
+    "finish": "2026-12-02T06:27:40+00:00"
+  },
+  "started_at": "2026-12-02T06:27:40+00:00",
+  "ticket": 8
+}

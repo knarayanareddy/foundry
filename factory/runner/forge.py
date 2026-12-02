@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -93,6 +94,7 @@ class StubForge:
         self._reviews: dict[str, list[Review]] = {}  # branch -> queued reviews (FIFO)
         self._heads: dict[str, str] = {"main": "sha-main-0"}
         self._next_pr = 100
+        self._pr_lock = threading.Lock()  # R-025: atomic PR numbering under fan-out
         self.merge_attempts = 0  # trips any attempt to add merge behavior
         # Hook flag: when True, queued reviews model "the next review event"
         # and apply to whatever head is under test (fix rounds advance the
@@ -157,10 +159,15 @@ class StubForge:
         return self._heads[ref]
 
     def create_pr(self, branch: str, title: str, body: str, head_sha: str) -> PullRequest:
-        pr = PullRequest(number=self._next_pr, branch=branch, title=title,
-                         body=body, head_sha=head_sha)
-        self._next_pr += 1
-        self.prs[pr.number] = pr
+        # R-025 (plan G3a): fan-out runs share one forge from several threads;
+        # the PR counter is a read-modify-write, so it is atomic. The rest of
+        # StubForge is dict/list appends — GIL-atomic, and the real forge is
+        # an HTTP API with its own serialisation.
+        with self._pr_lock:
+            pr = PullRequest(number=self._next_pr, branch=branch, title=title,
+                             body=body, head_sha=head_sha)
+            self._next_pr += 1
+            self.prs[pr.number] = pr
         return pr
 
     def ci_status(self, pr_number: int) -> str:
