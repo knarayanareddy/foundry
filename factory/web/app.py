@@ -46,6 +46,25 @@ class FoundryApp:
         self.root = os.path.abspath(root)
 
     # -- shared chrome ---------------------------------------------------
+    def prefs(self, cookie_header: str = "") -> dict:
+        """The chrome a person chose last time, read from their cookies.
+
+        localStorage is still the instant copy the script uses, but the shell has
+        to be right in the *first* painted frame: rendering it from a cookie means
+        a light-theme or collapsed-rail reader never sees dark-and-open flash past
+        on every navigation. Anything unrecognised falls back to the default.
+        """
+        jar: dict[str, str] = {}
+        for part in (cookie_header or "").split(";"):
+            key, _, value = part.strip().partition("=")
+            if key:
+                jar[key.strip()] = value.strip()
+        out = {}
+        for name, allowed in components.PREFERENCES.items():
+            value = jar.get(f"foundry_{name}", "")
+            out[name] = value if value in allowed else allowed[0]
+        return out
+
     def chrome(self) -> tuple[str, str]:
         """The pips and the session row, from one read of the evidence.
 
@@ -76,17 +95,31 @@ class Handler(BaseHTTPRequestHandler):
             return
         sys.stderr.write("[ui] %s - %s\n" % (self.address_string(), fmt % args))
 
-    def _send(self, code: int, body: bytes, ctype: str, head_only: bool = False) -> None:
+    def _send(self, code: int, body: bytes, ctype: str, head_only: bool = False,
+              *, cache: str = "no-store", etag: str = "") -> None:
+        """Every response is `no-store` by default: a screen is a reading of the
+        evidence, so caching one would show yesterday's numbers as today's. The
+        stylesheet and the script are the exception — they are the same bytes on
+        every request, and re-fetching them on every click is what made moving
+        between screens flash white."""
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
+        if etag:
+            self.send_header("ETag", etag)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.end_headers()
         if not head_only:
             self.wfile.write(body)
+
+    def _not_modified(self, etag: str) -> None:
+        self.send_response(304)
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=600, must-revalidate")
+        self.end_headers()
 
     def _html(self, code: int, text: str, head_only: bool = False) -> None:
         self._send(code, text.encode("utf-8"), "text/html; charset=utf-8", head_only)
@@ -121,13 +154,20 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/assets/app.css", "/assets/app.js"):
             name = os.path.basename(path)
             ctype = mimetypes.guess_type(name)[0] or "text/plain"
+            full = os.path.join(ASSETS, name)
             try:
-                with open(os.path.join(ASSETS, name), "rb") as fh:
+                stat = os.stat(full)
+                etag = f'W/"{int(stat.st_mtime)}-{stat.st_size}"'
+                if self.headers.get("If-None-Match") == etag:
+                    self._not_modified(etag)
+                    return
+                with open(full, "rb") as fh:
                     body = fh.read()
             except OSError:
                 self._text(404, "asset missing", head_only)
                 return
-            self._send(200, body, f"{ctype}; charset=utf-8", head_only)
+            self._send(200, body, f"{ctype}; charset=utf-8", head_only,
+                       cache="public, max-age=600, must-revalidate", etag=etag)
             return
 
         if path in ("/healthz", "/api/health"):
@@ -228,7 +268,8 @@ class Handler(BaseHTTPRequestHandler):
         """Wrap one screen body in the shell and send it."""
         pips, session = self.server.app.chrome()
         html = components.page(slug, content, pips=pips,
-                               build=self.server.app.build_stamp(), session=session)
+                               build=self.server.app.build_stamp(), session=session,
+                               **self.server.app.prefs(self.headers.get("Cookie", "")))
         self._html(200, html, head_only)
 
     def _404(self, slug: str, what: str, href: str, label: str,
@@ -238,7 +279,8 @@ class Handler(BaseHTTPRequestHandler):
                                crumb="404")
         pips, session = self.server.app.chrome()
         html = components.page(slug, body, pips=pips,
-                               build=self.server.app.build_stamp(), session=session)
+                               build=self.server.app.build_stamp(), session=session,
+                               **self.server.app.prefs(self.headers.get("Cookie", "")))
         self._html(404, html, head_only)
 
     @staticmethod

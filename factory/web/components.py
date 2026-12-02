@@ -87,6 +87,20 @@ _CRUMBS = {label: f"{group} / {label}"
 _CRUMBS["Deck"] = "Observe / Overview"
 
 
+#: The canvas colour, painted by the first bytes of the document, before
+#: `app.css` has been fetched. It duplicates `--bg` on purpose: the whole point is
+#: that it exists before the stylesheet does. `test_web` keeps the two in step.
+_BOOT_BG = {"dark": "#080b11", "light": "#f3f5f9"}
+_BOOT_SCHEME = {"dark": "dark", "light": "light"}
+
+#: The chrome a person chose last time lives in a cookie as well as localStorage,
+#: so the *server* can render the shell in that state. localStorage alone meant
+#: every navigation painted dark-and-open first and then corrected itself.
+PREFERENCES = {"theme": ("dark", "light"),
+               "density": ("comfortable", "compact"),
+               "rail": ("open", "collapsed")}
+
+
 def esc(value: object) -> str:
     return html.escape("" if value is None else str(value))
 
@@ -158,7 +172,8 @@ def tabs(items: list[tuple[str, str, str]], active: str) -> str:
 
 
 def page(screen: str, content: str, *, pips: str = "", build: str = "",
-         session: str = "") -> str:
+         session: str = "", theme: str = "dark", density: str = "comfortable",
+         rail: str = "open") -> str:
     """The shell: a collapsible rail on the left, a utility bar on top, the
     session row, the page below. `content` starts with `head(...)`, the page
     header card.
@@ -167,17 +182,22 @@ def page(screen: str, content: str, *, pips: str = "", build: str = "",
     carries between pages, so moving from Runs to Models does not cost them the
     context they just had. It is rendered by `fmt.session` from the same reads
     the screen below it uses, so the row and the page cannot disagree."""
+    theme = theme if theme in PREFERENCES["theme"] else "dark"
+    density = density if density in PREFERENCES["density"] else "comfortable"
+    rail = rail if rail in PREFERENCES["rail"] else "open"
     return f"""<!doctype html>
-<html lang="en" data-theme="dark" data-density="comfortable">
+<html lang="en" data-theme="{theme}" data-density="{density}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="{_BOOT_SCHEME[theme]}">
 <title>{esc(label_of(screen))} · Foundry console</title>
 <meta name="description" content="Foundry console: {esc(label_of(screen))}. Every number on this screen is read from evidence on the request that rendered it.">
+<style>html{{background:{_BOOT_BG[theme]};color-scheme:{_BOOT_SCHEME[theme]}}}</style>
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body data-screen="{esc(screen)}" data-group="{esc(group_of(screen))}">
-<div class="app" data-rail="open">
+<div class="app" data-rail="{rail}">
   <aside class="side" id="rail">
     <div class="side-head">
       <a class="brand" href="/deck">

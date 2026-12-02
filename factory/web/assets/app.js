@@ -48,6 +48,18 @@
   const stored = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
   const store = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
 
+  /* A chrome preference is written twice: localStorage for the script, and a
+     cookie for the server, which renders the shell in that state so the first
+     painted frame is already right. Setting it only in localStorage meant every
+     navigation painted dark-and-open and then corrected itself in front of you. */
+  const prefer = (key, value) => {
+    store(key, value);
+    const name = "foundry_" + key.split(".").pop();
+    try {
+      document.cookie = `${name}=${value}; path=/; max-age=31536000; samesite=lax`;
+    } catch { /* cookies blocked: localStorage still works, the server just defaults */ }
+  };
+
   /* The rail. It never turns into a strip across the top: it collapses to icons,
      and on a phone it slides in as a drawer. */
   const app = document.querySelector(".app");
@@ -68,13 +80,16 @@
     // unreadable sidebar. Under 1180px the CSS narrows the type instead, and
     // under 760px the rail is a drawer opened on purpose.
     const remembered = stored("foundry.rail");
-    if (remembered) setRail(remembered === "collapsed");
+    if (remembered) {
+      setRail(remembered === "collapsed");
+      prefer("foundry.rail", remembered);
+    }
   }
   if (railToggle) {
     railToggle.addEventListener("click", () => {
       const collapsed = app.dataset.rail !== "collapsed";
       setRail(collapsed);
-      store("foundry.rail", collapsed ? "collapsed" : "open");
+      prefer("foundry.rail", collapsed ? "collapsed" : "open");
     });
   }
 
@@ -120,17 +135,20 @@
     group.addEventListener("toggle", () => store(key, group.open ? "open" : "closed"));
   });
 
+  /* Older sessions have the preference in localStorage only. Mirror it into the
+     cookie here so the *next* navigation is rendered in the right state by the
+     server, instead of correcting itself after paint. */
   const theme = stored("foundry.theme");
-  if (theme) root.dataset.theme = theme;
+  if (theme) { root.dataset.theme = theme; prefer("foundry.theme", theme); }
   const density = stored("foundry.density");
-  if (density) root.dataset.density = density;
+  if (density) { root.dataset.density = density; prefer("foundry.density", density); }
 
   const themeButton = $("[data-theme-toggle]");
   if (themeButton) {
     themeButton.addEventListener("click", () => {
       const next = root.dataset.theme === "dark" ? "light" : "dark";
       root.dataset.theme = next;
-      store("foundry.theme", next);
+      prefer("foundry.theme", next);
     });
   }
   const densityButton = $("[data-density-toggle]");
@@ -138,7 +156,7 @@
     densityButton.addEventListener("click", () => {
       const next = root.dataset.density === "compact" ? "comfortable" : "compact";
       root.dataset.density = next;
-      store("foundry.density", next);
+      prefer("foundry.density", next);
     });
   }
 
@@ -255,7 +273,22 @@
         link.textContent = "open in job log →";
         link.className = "btn sm";
         state.after(link);
-        if (current.rc === 0) setTimeout(() => location.reload(), 900);
+        /* This used to reload the page 900ms after a job finished, which threw
+           away the log the person was reading: a job that takes three seconds
+           looked like a panel that appears and then vanishes. The panel stays,
+           says the screen behind it is stale, and offers the reload as a choice. */
+        const refresh = document.createElement("button");
+        refresh.type = "button";
+        refresh.className = "btn sm";
+        refresh.textContent = "Reload this screen";
+        refresh.addEventListener("click", () => location.reload());
+        link.after(refresh);
+        if (current.rc === 0) {
+          const stale = document.createElement("span");
+          stale.className = "meta";
+          stale.textContent = "evidence changed · this page is a reading from before it";
+          log.after(stale);
+        }
       } catch (err) {
         state.textContent = "poll failed";
         toast(`could not read job: ${err.message}`, true);
@@ -318,8 +351,22 @@
           button.disabled = true;
           try {
             const applied = await post("/api/policy/apply", { token: staged.token });
+            /* The editor now holds exactly the bytes on disk, so there is nothing
+               to reload: reloading here was what made the confirmation, the diff
+               and the audit line disappear three quarters of a second later. */
             toast(`applied ${applied.file} · backup ${applied.backup}`);
-            setTimeout(() => location.reload(), 700);
+            button.textContent = "Applied";
+            button.classList.remove("primary");
+            button.classList.add("is-ok");
+            const note = document.createElement("span");
+            note.className = "muted";
+            note.style.fontSize = "12px";
+            note.textContent = " written · backup " + applied.backup + " ";
+            const reload = document.createElement("a");
+            reload.className = "btn sm";
+            reload.href = location.pathname + location.search;
+            reload.textContent = "Reload to see the new audit line";
+            button.after(note, reload);
           } catch (err) {
             toast(err.message, true);
             button.disabled = false;
@@ -338,8 +385,11 @@
       if (!window.confirm(`restore ${button.dataset.revert}?\n\nthis writes the policy file.`)) return;
       try {
         const result = await post("/api/policy/revert", { backup: button.dataset.revert });
+        /* A revert changes the file under the editor, so the page has to be
+           re-read: reload immediately rather than sitting on stale bytes for
+           600ms. The restored file *is* the confirmation. */
         toast(`restored ${result.file}`);
-        setTimeout(() => location.reload(), 600);
+        location.reload();
       } catch (err) {
         toast(err.message, true);
       }

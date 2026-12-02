@@ -42,8 +42,9 @@ class Get:
     def __init__(self, base: str):
         self.base = base.rstrip("/")
 
-    def __call__(self, path: str, head: bool = False):
-        req = urllib.request.Request(self.base + path, method="HEAD" if head else "GET")
+    def __call__(self, path: str, head: bool = False, headers: dict | None = None):
+        req = urllib.request.Request(self.base + path, method="HEAD" if head else "GET",
+                                     headers=headers or {})
         try:
             with urllib.request.urlopen(req, timeout=60) as res:
                 body = b"" if head else res.read()
@@ -140,6 +141,16 @@ def check_page(get: Get, path: str, *, label: str = "", expect_title: str = "") 
     current = html.count('aria-current="page"')
     check(current == 1, f"GET {name} marks exactly one rail item", f"found {current}")
     check('name="description"' in html, f"GET {name} has a meta description")
+    # First paint: the background is inline, ahead of the stylesheet, so the
+    # browser never paints white between one screen and the next.
+    head = html[:html.find("</head>")] if "</head>" in html else ""
+    inline_at, link_at = head.find("<style>html{background:"), head.find('href="/assets/app.css"')
+    check(0 <= inline_at < link_at, f"GET {name} paints its canvas before the stylesheet",
+          f"inline {inline_at}, link {link_at}")
+    check('name="color-scheme"' in head, f"GET {name} declares its colour scheme")
+    check('data-theme="' in html and 'data-density="' in html,
+          f"GET {name} renders the chrome state on <html>")
+    check('class="app" data-rail="' in html, f"GET {name} renders the rail state on the shell")
     check('class="topbar"' in html, f"GET {name} has the utility bar")
     # the session row is shell, not screen: every page carries the same one, it
     # sits between the topbar and the page, and its figures link to their evidence.
@@ -223,6 +234,28 @@ def main() -> int:
           f"{len(distinct)} variants")
     check("read from evidence on this request" in next(iter(distinct)),
           "the session row states where its figures come from")
+
+    print("\n== the chrome is rendered in the state you chose ==")
+    status, html, _ = get("/runs", headers={"Cookie": "foundry_theme=light; foundry_rail=collapsed"})
+    check(status == 200, "a screen renders with a preference cookie", str(status))
+    check('data-theme="light"' in html, "the theme comes from the cookie, not from script")
+    check('data-rail="collapsed"' in html, "the rail state comes from the cookie")
+    check("<style>html{background:#f3f5f9" in html, "the inline paint follows the theme")
+    status, html, _ = get("/runs", headers={"Cookie": "foundry_theme=violet; foundry_rail=sideways"})
+    check('data-theme="dark"' in html and 'data-rail="open"' in html,
+          "an unknown preference falls back to the default")
+
+    print("\n== a screen is never cached, and its stylesheet always is ==")
+    status, body, headers = get("/assets/app.css")
+    cache = headers.get("Cache-Control", "")
+    etag = headers.get("ETag", "")
+    check(status == 200 and "max-age" in cache, "the stylesheet is cacheable", cache)
+    check(etag.startswith("W/"), "the stylesheet carries an ETag", etag)
+    status, body, headers = get("/assets/app.css", headers={"If-None-Match": etag})
+    check(status == 304, "a cached stylesheet revalidates to 304", str(status))
+    status, html, headers = get("/runs")
+    check("no-store" in headers.get("Cache-Control", ""), "a screen is never cached",
+          headers.get("Cache-Control", ""))
 
     print("\n== the tables pin their heads and remember your row ==")
     runs_html = check_page(get, "/runs")
