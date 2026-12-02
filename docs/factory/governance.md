@@ -114,19 +114,50 @@ so it stays the newest comment.
 The client-side controls above are necessary but not sufficient — a compromised
 or buggy agent must not be able to weaken them. On the GitHub repo:
 
-1. **Branch ruleset on `main`:** require PR before merge; require ≥1 approving
-   review (owner); require status checks (`ci`) to pass; **no force-push; no
-   deletions**; include admins.
+1. **Branch ruleset `protect-main` on `main`:** require a PR before merge;
+   require **both** status checks — `test` (`ci.yml`) and `scan-pr`
+   (`factory-run.yml`) — to pass; **no force-push; no deletions**; no
+   bypassers, admins included. The rule is applied by
+   `python3 -m factory.protection --apply` (`make protect`) and verified by
+   `--check` (`make protect-check`), because a checklist item that nobody
+   re-reads is a claim: `--check` asks the API and fails loudly when `main` is
+   naked. The two check names are the *job* names GitHub publishes, not the
+   workflow file names, and a unit test cross-checks them against
+   `.github/workflows/` so renaming a job fails the build instead of silently
+   unprotecting the branch. Requiring a check nothing publishes is the mirror
+   bug, and `--check` reports that too.
 2. **Restrict who can bypass** — nobody (owner included) merges without a review.
-   On a solo repo this is unsatisfiable (GitHub forbids self-approval): use
-   `--approvals 0` until a second reviewer exists, and raise it then. The
-   guarantee that matters — *a human merges* — holds in both cases.
+   On a solo repo the review count is unsatisfiable (GitHub forbids
+   self-approval): the ruleset carries `required_approving_review_count: 0`
+   until a second reviewer exists, and raises it then. The guarantee that
+   matters — *a human merges* — holds in both cases. `bypass_actors` stays
+   empty, which is the ruleset spelling of "include administrators": an admin
+   can still *edit* the ruleset, but cannot push past it by accident.
 3. **Environment protection** on any deploy environment: required reviewers.
 4. Workflow `permissions:` blocks are least-privilege (see `.github/workflows/`;
    `scripts/check-workflows.sh` fails the build if one is missing or if any
    workflow uses `pull_request_target`).
 5. Pin actions to commit SHAs (`make lint` warns; `--strict` mode is the Stage 1
    target).
+
+**State on this repo (2026-12-02):** items 1–2 are **not applied** — `GET
+/rulesets` returns `[]`, so `main` is protected by nothing but habit. `make
+protect-check` says so and exits 1. The blocker is a scope, not a decision:
+creating a ruleset needs repo admin (`Administration: write`), and neither
+`GITHUB_TOKEN` nor this repo's App token has it (`403 Resource not accessible by
+integration`). Any human owner clears it in one command:
+
+    make protect            # POSTs the §5 ruleset body, then re-reads it to confirm
+    make protect-check      # exits 0 only when the API agrees with §5
+
+The same owner-only scope is why the live path still cannot run: the workflow
+needs `AGENT_API_KEY` as a repository secret (`gh secret set AGENT_API_KEY
+--repo <owner>/<repo>`), and adding it is not something a token can do from
+inside the repo either.
+
+Until then this section is a description of what *should* be true, and the
+distinction matters: §1–§4 are enforced by code in the repo and hold today;
+§5 needs the repository settings a token cannot reach.
 
 ## 6. Escalation is a feature
 

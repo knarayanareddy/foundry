@@ -1,7 +1,7 @@
 # Foundry — one command per stage of the loop
 PY ?= python3
 
-.PHONY: help dev test lint ci simulate doctor seed digest digest-stale kpi monitor status-page verify-ledger policy-equivalence shadow-audit g4-verify clean
+.PHONY: help dev test lint ci simulate doctor seed digest digest-stale kpi monitor status-page verify-ledger policy-equivalence shadow-audit g4-verify protect protect-check clean
 
 help:
 	@echo "make dev          run Pulse locally"
@@ -19,6 +19,8 @@ help:
 	@echo "make policy-equivalence  G4b: JSON engine vs real opa -> evidence/live/ artifact (needs opa)"
 	@echo "make shadow-audit        G4b: audit the shadow week -> cutover-gate artifact"
 	@echo "make g4-verify           G4 board: PROVEN/OPEN per item from evidence/live/ artifacts (exit 0 = closed)"
+	@echo "make protect-check       is 'main' protected as governance §5 requires? (exit 1 = not)"
+	@echo "make protect             create/update the protect-main ruleset (needs an admin token)"
 
 dev:
 	@test -n "$$PULSE_API_TOKEN" || (echo "set PULSE_API_TOKEN first"; exit 1)
@@ -82,6 +84,16 @@ shadow-audit:
 
 g4-verify:
 	$(PY) -m factory.g4verify
+
+# Governance §5 as a command instead of a paragraph. `protect-check` is
+# read-only and works with any token that can read rulesets; `protect` mutates
+# repository settings and needs `Administration: write` (repo admin) —
+# GITHUB_TOKEN and the App token cannot, which is why §5 was still open.
+protect-check:
+	@$(PY) -m factory.protection --check
+
+protect:
+	@$(PY) -m factory.protection --apply
 
 clean:
 	find . -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
