@@ -66,7 +66,7 @@ def evals(root: str = ".") -> str:
             rows, empty="no cases found"), flush=True,
             foot=("baseline drift: " + esc("; ".join(drift))) if drift else
                  "no baseline drift: the recorded numbers still hold"),
-        '<div class="grid g2" style="margin-top:14px">',
+        '<div class="grid g2 mt16">',
         panel("What is scored, and what is not", (
             '<div class="body prose" >'
             "<b>Scored:</b> the contract: outcome, gate decisions, budget ceiling, fix rounds, "
@@ -103,16 +103,16 @@ def review(root: str = ".") -> str:
              "A first-party review pass: diff + gate policy + secret scanner. It blocks secrets "
              "and protected paths, flags size and style, and never calls silence an approval.",
              action=button("Review branch", "review", kind="primary")),
-        '<div class="grid g-21" style="margin-top:14px">',
+        '<div class="grid g-21 mt16">',
         panel("Review an arbitrary diff", (
             '<div class="body">'
             '<label class="field"><span>unified diff</span>'
-            '<textarea id="diff-text" spellcheck="false" rows="14" style="min-height:220px" placeholder="diff --git a/x b/x&#10;--- a/x&#10;+++ b/x&#10;@@ -0,0 +1,1 @@&#10;+print(1)"></textarea></label>'
+            '<textarea id="diff-text" spellcheck="false" rows="14" class="tall-sm" placeholder="diff --git a/x b/x&#10;--- a/x&#10;+++ b/x&#10;@@ -0,0 +1,1 @@&#10;+print(1)"></textarea></label>'
             '<div class="row"><button class="btn primary" id="review-paste">Review this diff</button>'
-            '<label class="row" style="gap:6px"><input type="checkbox" id="review-json"> '
+            '<label class="row tightgap"><input type="checkbox" id="review-json"> '
             '<span class="muted" >machine-readable</span></label>'
             '<span id="review-state" class="muted"></span></div>'
-            '<div id="review-out" style="margin-top:12px"></div>'
+            '<div id="review-out" class="mt12"></div>'
             '<div class="hint">Pasted diffs are reviewed in-process. Nothing is written to disk, '
             'and nothing is executed.</div></div>')),
         panel("What each rule means", (
@@ -232,8 +232,7 @@ def security(root: str = ".", tab: str = "patterns") -> str:
 
     if active == "patterns":
         body.append(panel("Shapes that block", "".join(
-            f'<div class="row" style="justify-content:space-between;padding:8px 0;'
-            f'border-bottom:1px solid var(--border)"><span class="mono">{esc(p)}</span>'
+            f'<div class="datarow"><span class="mono">{esc(p)}</span>'
             f'{tag("masked on report", "plain")}</div>' for p in info["patterns"])
             + '<div class="hint">A match is never echoed back in full: the report shows a masked '
               'form, so a finding cannot leak the thing it found.</div>'))
@@ -244,7 +243,7 @@ def security(root: str = ".", tab: str = "patterns") -> str:
             foot=f'{esc(info["allowlist_path"])} · sha {esc(info["allowlist_sha"])}'))
     else:
         body.append(panel("Scan artifacts", "".join(
-            f'<div style="padding:5px 0;border-bottom:1px solid var(--border)" class="mono dim">'
+            f'<div class="item mono dim">'
             f'{esc(name)}</div>' for name in info["evidence"])
             or empty("no scan artifacts yet", "scan the diff"), flush=True,
             foot="evidence/security/: one file per scan"))

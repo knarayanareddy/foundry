@@ -117,7 +117,7 @@ class StructureTests(unittest.TestCase):
         html = components.nav("deck")
         self.assertEqual(html.count("<details"), 5)
         self.assertEqual(html.count("<details class=\"grp\" open>"), 5)
-        self.assertEqual(html.count("<a href=\"/"), 15)
+        self.assertEqual(html.count("<a href=\"/"), 16)
 
     def test_a_collapsed_rail_can_still_be_read(self) -> None:
         """Collapsed is icons only, so the client peeks it open; the labels must
@@ -160,6 +160,33 @@ class StructureTests(unittest.TestCase):
         bar = components.tabs([("A", "/x?tab=a", "a"), ("B", "/x?tab=b", "b")], "a")
         self.assertNotIn('aria-current="page"', bar)
         self.assertEqual(bar.count('aria-current="true"'), 1)
+
+    def test_the_active_tab_and_facet_are_styled(self) -> None:
+        """The bug behind "I cannot tell which tab I am in": the markup said
+        aria-current="true" and the stylesheet only selected aria-current="page",
+        so neither the tab nor the facet had an active state at all."""
+        css = open(os.path.join(os.path.dirname(__file__), "..", "web", "assets", "app.css")).read()
+        for selector in ('.tabs a[aria-current="true"]', '.seg a[aria-current="true"]'):
+            self.assertIn(selector, css)
+        bar = components.tabs([("A", "/x?tab=a", "a")], "a")
+        self.assertIn('aria-current="true"', bar)
+        facet = components.segmented([("A", "/x?s=a", "a")], "a")
+        self.assertIn('aria-current="true"', facet)
+
+    def test_every_screen_states_its_section(self) -> None:
+        """The accent follows the group: <body data-group> has to agree with the
+        rail, or the page wears the wrong colour."""
+        for name, builder in SCREENS.items():
+            with self.subTest(screen=name):
+                page = components.page(name, builder(ROOT))
+                group = components.group_of(name)
+                self.assertIn(f'data-group="{group}"', page)
+                self.assertIn(f'data-theme="dark"', page)
+
+    def test_no_double_escaped_crumb(self) -> None:
+        page = components.page("models", screens_ops.models(ROOT))
+        self.assertNotIn("&amp;amp;", page)
+        self.assertIn("Models &amp; cost", page)
 
     def test_page_tabs_mark_the_active_one(self) -> None:
         bar = components.tabs([("A", "/x?tab=a", "a"), ("B", "/x?tab=b", "b")], "b")

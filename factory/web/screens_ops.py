@@ -30,15 +30,15 @@ def access(root: str = ".") -> str:
         head("Access",
              "Who may ask the factory for work, and what an agent is allowed to be. "
              "The owner is an admin because ownership is not something a file can grant."),
-        '<div class="grid g-12" style="margin-top:14px">',
-        '<div class="grid" style="gap:14px">',
+        '<div class="grid g-12 mt16">',
+        '<div class="grid">',
         panel("Members", table([("handle", ""), ("role", ""), ("", "")], member_rows,
                                empty="no members: add a handle to factory/authz/roles.json"), flush=True,
               foot=f"owner_is_admin: {info['owner_is_admin']}"),
         panel("Teams", table([("team", ""), ("roles", "num"), ("role names", ""), ("stages", "")],
                              team_rows, empty="no teams"), flush=True),
         "</div>",
-        '<div class="grid" style="gap:14px">',
+        '<div class="grid">',
         panel("The rule", (
             '<div class="body prose" >'
             "An agent holds no credentials (R-005). It acts through the runner, on a branch, "
@@ -47,16 +47,15 @@ def access(root: str = ".") -> str:
             "</div>")),
         panel("OIDC", (
             f'<div class="body">' +
-            ("".join(f'<div class="row" style="justify-content:space-between;padding:4px 0;'
-                     f'border-bottom:1px solid var(--rule)"><span class="mono">{esc(name)}</span>'
+            ("".join(f'<div class="datarow"><span class="mono">{esc(name)}</span>'
                      f'{tag("set", "ok")}</div>' for name in info["oidc_env"])
              or empty("no OIDC environment present")) +
-            '<div class="hint" style="margin-top:8px">Absent is not broken: the factory runs '
+            '<div class="hint mt8">Absent is not broken: the factory runs '
             'against a local forge without federation. It is simply unproven until a token exists.</div>'
             "</div>")),
         panel("Governance files", (
             '<div class="body">' + "".join(
-                f'<div style="padding:3px 0" class="mono dim">{esc(p)}</div>'
+                f'<div class="item mono dim">{esc(p)}</div>'
                 for p in info["protected_files"]) + "</div>")),
         "</div></div>",
     ]
@@ -90,13 +89,13 @@ def models(root: str = ".") -> str:
             metric("stages routed", str(len(info["routes"])), "rows in routes.json", ""),
             metric("models priced", str(len(rate_rows)), "rows in rates.json", ""),
         ]),
-        '<div class="grid g2" style="margin-top:14px">',
+        '<div class="grid g2 mt16">',
         panel("Stage → model", table([("stage", ""), ("model", ""), ("fallback", "")],
                                      route_rows, empty="no routes.json: single-model behaviour"), flush=True, foot=esc(info["notes"][:180])),
         panel("Rates", table([("model", ""), ("in / Mtok", "num"), ("out / Mtok", "num")],
                              rate_rows, empty="no rates: every cost is estimated"), flush=True),
         "</div>",
-        '<div class="grid g2" style="margin-top:14px">',
+        '<div class="grid g2 mt16">',
         panel("Tokens by stage", f'<div class="body">{bars(bar_items)}</div>' if bar_items
               else empty("no per-stage budget recorded in run state")),
         panel("Why the split matters", (
@@ -153,7 +152,7 @@ def library(root: str = ".", slug: str = "", tab: str = "rules") -> str:
         panel("", table([("document", ""), ("lines", "num")], rows,
                         empty="nothing in this set"), flush=True, foot=note),
         panel("Why these are tabs and not a tree",
-              '<div class="body prose" style="line-height:1.75;max-width:86ch">'
+              '<div class="body prose">'
               "Each document is short and is cited by identifier: R-005, the build playbook, the "
               "quality gate. Three tabs beat a navigation tree for a set this small, and the count "
               "on each tab is the honest size of the set.</div>"),
@@ -188,7 +187,7 @@ def monitor(root: str = ".") -> str:
             metric("checks", f"{passed}/{total}" if total else "-", "passed",
                    "ok" if total and passed == total else ("warn" if total else "")),
         ]),
-        '<div class="grid g-21" style="margin-top:14px">',
+        '<div class="grid g-21 mt16">',
         panel("Latest checks", table([("check", ""), ("state", ""), ("ms", "num"), ("detail", "")],
                                      check_rows, empty="no checks in the latest artifact"), flush=True),
         panel("Artifacts", table(

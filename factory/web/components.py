@@ -19,6 +19,8 @@ import html
 # ── icons ──────────────────────────────────────────────────────────────
 # 16px stroke icons, drawn here so the app ships no icon dependency.
 _PATHS = {
+    # a design-system swatch: three stacked bars of different widths
+    "swatch": "M4 6h9M4 12h16M4 18h6",
     "deck": "M3 12h4l2 5 4-10 2 5h2",
     "runs": "M4 6h16M4 12h16M4 18h10",
     "tickets": "M8 4h8a2 2 0 0 1 2 2v14l-4-3-4 3V6a2 2 0 0 1 2-2z",
@@ -70,6 +72,7 @@ NAV: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
     ("Configure", (
         ("setup", "Setup", "setup"),
         ("jobs", "Job log", "jobs"),
+        ("style", "Design system", "swatch"),
     )),
 )
 
@@ -77,7 +80,9 @@ _TITLES = {slug: label for _, group in NAV for slug, label, _icon in group}
 
 #: Where each screen sits in the rail's taxonomy, so a page's breadcrumb agrees
 #: with the nav item that is lit up. Detail pages pass their own trail.
-_CRUMBS = {label: f"{group} / {label.replace('&', '&amp;')}"
+#: plain text, escaped once by head(). Pre-escaping here used to double-escape
+#: every "&" in a title ("Models &amp;amp; cost").
+_CRUMBS = {label: f"{group} / {label}"
            for group, items in NAV for _slug, label, _icon in items}
 _CRUMBS["Deck"] = "Observe / Overview"
 
@@ -104,6 +109,15 @@ def icon(name: str, size: int = 16) -> str:
 
 def label_of(slug: str) -> str:
     return _TITLES.get(slug, slug.title())
+
+
+_GROUP_OF = {slug: group.lower() for group, items in NAV for slug, _l, _i in items}
+
+
+def group_of(screen: str) -> str:
+    """The verb this screen sits under. It drives one attribute on <body>, and
+    every accent on the page follows it."""
+    return _GROUP_OF.get(screen, "observe")
 
 
 def nav(screen: str, counts: dict[str, str] | None = None) -> str:
@@ -147,7 +161,7 @@ def page(screen: str, content: str, *, pips: str = "", build: str = "") -> str:
     """The shell: a collapsible rail on the left, a utility bar on top, the page
     below. `content` starts with `head(...)`, the page header card."""
     return f"""<!doctype html>
-<html lang="en" data-theme="light" data-density="comfortable">
+<html lang="en" data-theme="dark" data-density="comfortable">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -155,7 +169,7 @@ def page(screen: str, content: str, *, pips: str = "", build: str = "") -> str:
 <meta name="description" content="Foundry console: {esc(label_of(screen))}. Every number on this screen is read from evidence on the request that rendered it.">
 <link rel="stylesheet" href="/assets/app.css">
 </head>
-<body data-screen="{esc(screen)}">
+<body data-screen="{esc(screen)}" data-group="{esc(group_of(screen))}">
 <div class="app" data-rail="open">
   <aside class="side" id="rail">
     <div class="side-head">
@@ -217,10 +231,10 @@ def head(title: str, sub: str = "", *, action: str = "", crumb: str = "",
     trail = crumb or _CRUMBS.get(title, title)
     crumb_html = (f'<div class="crumbs"><a href="/">Factory</a>'
                   f'<span class="sep">/</span><span>{trail if "<" in trail else esc(trail)}</span></div>')
-    glyph = f'<span style="color:var(--brand)">{icon(icon_name, 22)}</span>' if icon_name else ""
+    glyph = f'<span class="head-glyph">{icon(icon_name, 22)}</span>' if icon_name else ""
     return (f'<div class="screen-head">'
             f"{crumb_html}"
-            f'<div class="title-row"><div style="display:flex;gap:10px;align-items:center">'
+            f'<div class="title-row"><div class="title-block">'
             f"{glyph}<div><h1>{title}</h1>"
             + (f'<div class="sub">{sub}</div>' if sub else "")
             + f'</div></div><div class="actions">{action}</div></div>'
@@ -316,8 +330,8 @@ def kv(pairs: list[tuple[str, str]]) -> str:
 
 
 def pre(text: str, *, max_height: str = "") -> str:
-    style = f' style="max-height:{esc(max_height)}"' if max_height else ""
-    return f"<pre{style}>{esc(text)}</pre>"
+    klass = ' class="pre-tall"' if max_height else ""
+    return f"<pre{klass}>{esc(text)}</pre>"
 
 
 def empty(text: str, hint: str = "") -> str:
@@ -343,7 +357,7 @@ def button(label: str, job: str = "", *, kind: str = "", confirm: str = "",
 
 
 def toolbar(left: str, right: str = "") -> str:
-    return f'<div class="toolbar">{left}<span style="flex:1"></span>{right}</div>'
+    return f'<div class="toolbar">{left}<span class="spacer"></span>{right}</div>'
 
 
 def segmented(items: list[tuple[str, str, str]], active: str) -> str:
@@ -375,10 +389,12 @@ def bars(items_: list[tuple[str, float, str]], *, hot_when_over: float | None = 
 
 def split_bar(parts: list[tuple[str, int, str]]) -> str:
     total = sum(c for _, c, _ in parts) or 1
-    segs = "".join(f'<i style="width:{100 * c / total:.2f}%;background:{col}"></i>'
-                   for _l, c, col in parts)
-    legend = "".join(f'<span><em style="background:{col}"></em>{esc(l)} '
-                     f'<b>{c:,}</b></span>' for l, c, col in parts)
+    # `kind` is a class name (done | help | stuck | other), never a colour: the
+    # palette lives in the stylesheet and the caller names an outcome.
+    segs = "".join(f'<i class="{esc(kind)}" style="--w:{100 * c / total:.2f}%"></i>'
+                   for _l, c, kind in parts)
+    legend = "".join(f'<span><em class="{esc(kind)}"></em>{esc(l)} '
+                     f'<b>{c:,}</b></span>' for l, c, kind in parts)
     return f'<div class="split">{segs}</div><div class="legend">{legend}</div>'
 
 

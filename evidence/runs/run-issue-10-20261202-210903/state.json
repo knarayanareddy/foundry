@@ -1,0 +1,109 @@
+{
+  "agent": {
+    "model": "simulated",
+    "version": "stub"
+  },
+  "base_sha": "sha-main-0",
+  "branch": "agent/issue-10-digest-blockers-first-ordering-two-round",
+  "budget": {
+    "charges": [
+      {
+        "cost_source": "reported",
+        "cost_usd": 0.018,
+        "stage": "wisdom",
+        "tokens": 1540
+      },
+      {
+        "cost_source": "reported",
+        "cost_usd": 0.018,
+        "stage": "build",
+        "tokens": 1540
+      },
+      {
+        "cost_source": "reported",
+        "cost_usd": 0.018,
+        "stage": "fix_round_1",
+        "tokens": 1540
+      },
+      {
+        "cost_source": "reported",
+        "cost_usd": 0.018,
+        "stage": "fix_round_2",
+        "tokens": 1540
+      }
+    ],
+    "cost_usd": 0.072,
+    "cost_usd_estimated": 0.0,
+    "fraction": null,
+    "limit_tokens": null,
+    "spent_tokens": 6160,
+    "status": "ok"
+  },
+  "changed_files": [
+    "pulse/digest.py",
+    "tests/test_digest.py"
+  ],
+  "controls": {
+    "authz_file": null,
+    "policy_backend": "json",
+    "policy_dir": null,
+    "profile": null,
+    "require_operator_token": false,
+    "scan_allowlist": "factory/scan-allowlist.json",
+    "team": "solo",
+    "token_budget": null
+  },
+  "dispositions": {
+    "1": {
+      "disposition": "fixed",
+      "has_suggested_code": false,
+      "round": 1,
+      "severity": "Medium",
+      "title": "digest ignores empty-input note",
+      "type": "Bug"
+    },
+    "2": {
+      "disposition": "fixed",
+      "has_suggested_code": false,
+      "round": 2,
+      "severity": "High",
+      "title": "ordering unstable on equal priorities",
+      "type": "Bug"
+    }
+  },
+  "head_sha": "sha-3",
+  "outcome": "agent-done",
+  "pr": 100,
+  "prompts": {
+    "build": "c060c656bedce5f7",
+    "fix_round_1": "46fc05735ccebcce",
+    "fix_round_2": "5fddc2564c874edf",
+    "wisdom": "b30f3df3fcc7a8f5"
+  },
+  "run_id": "run-issue-10-20261202-210903",
+  "stages": {
+    "build": "2026-12-02T21:09:03+00:00",
+    "checks": "2026-12-02T21:09:03+00:00",
+    "ci": "2026-12-02T21:09:03+00:00",
+    "claim": "2026-12-02T21:09:03+00:00",
+    "finish": "2026-12-02T21:09:03+00:00",
+    "fix_round_1": "2026-12-02T21:09:03+00:00",
+    "fix_round_2": "2026-12-02T21:09:03+00:00",
+    "investigate": "2026-12-02T21:09:03+00:00",
+    "pr": "2026-12-02T21:09:03+00:00",
+    "provenance": "2026-12-02T21:09:03+00:00",
+    "review": "2026-12-02T21:09:03+00:00",
+    "scan": "2026-12-02T21:09:03+00:00",
+    "sealed": "2026-12-02T21:09:03+00:00",
+    "telemetry": "2026-12-02T21:09:03+00:00"
+  },
+  "started_at": "2026-12-02T21:09:03+00:00",
+  "telemetry": {
+    "cost_usd": 0.018,
+    "duration_sec": 42.0,
+    "input_tokens": 1200,
+    "model": "simulated",
+    "output_tokens": 340
+  },
+  "ticket": 10
+}

@@ -86,9 +86,9 @@ def setup(root: str = ".") -> str:
             metric("workflows", str(len(workflows)), ".github/workflows", ""),
             metric("repo", info["repo"], f"owner {info['owner']}", ""),
         ]),
-        '<div class="grid g-21" style="margin-top:14px">',
+        '<div class="grid g-21 mt16">',
         panel("Checklist", "".join(steps), flush=True),
-        '<div class="grid" style="gap:14px">',
+        '<div class="grid">',
         panel("Environment", table(
             [("name", ""), ("state", "")],
             [row(cell(e["name"], "mono"),
@@ -121,6 +121,7 @@ def jobs_page(root: str = ".", job_id: str = "") -> str | None:
         body = [
             head(job.get("name", "job"),
                  f'{job["id"]} · exit {job.get("rc")} · {job.get("status")}',
+                 crumb=f'Configure / <a href="/jobs">Job log</a> / {esc(job["id"])}',
                  action=a("/jobs", "← all jobs")),
             panel("Command", pre("$ " + " ".join(job.get("argv") or []), max_height="80px")),
             panel("Output", f'<div class="body"><pre id="job-log" data-job-id="{esc(job["id"])}">'
@@ -150,6 +151,14 @@ def jobs_page(root: str = ".", job_id: str = "") -> str | None:
         head("Job log",
              "Every button in this UI is a name in one registry, with a fixed argv and an audit "
              "line. There is no free-form command anywhere behind this surface."),
+        strip([
+            metric("jobs run", count(len(runs_list)), "from this UI"),
+            metric("succeeded", count(sum(1 for j in runs_list if j.get("status") == "ok")),
+                   "exit 0", "ok"),
+            metric("failed", count(sum(1 for j in runs_list if j.get("status") in ("failed", "timeout"))),
+                   "exit non-zero", "bad"),
+            metric("registry", count(len(jobs.SPECS)), "named jobs, no free-form command"),
+        ]),
         panel("Recent jobs", table(
             [("job", ""), ("state", ""), ("exit", "num"), ("took", "num"), ("argv", "")],
             rows, empty="nothing has been run from this UI yet"), flush=True),
