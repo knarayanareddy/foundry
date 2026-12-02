@@ -585,6 +585,11 @@ class Runner:
         refusal = self.admit(ticket)
         run_id = f"run-issue-{ticket.number}-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
         log = RunLog(run_id, self.evidence_dir)
+        # Which controls were actually in force for this run. A profile is
+        # invisible in the evidence otherwise, so "was the policy engine live?"
+        # and "was there a budget ceiling?" could only be answered by reading
+        # the workflow and hoping it had not changed. Recorded, not inferred.
+        log.record("controls", self._controls_snapshot())
         # R-023 (plan G2c): the governed MCP server reads the ready queue
         # from a snapshot the runner writes at claim time — the server
         # inherits the agent's scrubbed env and has no forge credentials.
@@ -1488,6 +1493,19 @@ class Runner:
             log.line("telemetry", clean)
             log.record("telemetry", usage)
         self._record_provenance(log, stage, result)
+
+    def _controls_snapshot(self) -> dict:
+        """The configuration that guarded this run, as data (see `tick`)."""
+        return {
+            "profile": self.config.profile,
+            "team": self.config.team,
+            "token_budget": self.config.token_budget,
+            "policy_dir": self.config.policy_dir,
+            "policy_backend": self.config.policy_backend,
+            "authz_file": self.config.authz_file,
+            "scan_allowlist": self.config.scan_allowlist,
+            "require_operator_token": self.config.require_operator_token,
+        }
 
     def _record_provenance(self, log: RunLog, stage: str, result: AgentResult) -> None:
         """R10-lite: bind the evidence to the exact agent build and prompt text.

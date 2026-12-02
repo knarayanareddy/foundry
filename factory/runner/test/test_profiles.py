@@ -19,6 +19,7 @@ from factory.runner.profiles import (
 )
 from factory.runner.runner import (
     LABEL_DONE,
+    LABEL_NEEDS_HELP,
     LABEL_READY,
     Runner,
     RunnerConfig,
@@ -37,7 +38,7 @@ def _nothing(x):  # which() stub: nothing is present
 class ShippedProfilesTests(unittest.TestCase):
     def test_all_shipped_profiles_load(self) -> None:
         names = profile_names()
-        self.assertEqual(names, ["ci", "k8s", "local", "vm"])
+        self.assertEqual(names, ["ci", "ci-bootstrap", "k8s", "local", "vm"])
         for name in names:
             profile = load_profile(name)
             self.assertEqual(profile.name, name)
@@ -80,6 +81,91 @@ class ShippedProfilesTests(unittest.TestCase):
         self.assertEqual(cfg.token_budget, 120000)
         self.assertEqual(cfg.policy_dir, "factory/policy")
         self.assertEqual(cfg.profile, "ci")
+
+
+class BootstrapProfileTests(unittest.TestCase):
+    """PR B: the live path runs a profile, and the first tick must not be stuck.
+
+    `ci` demands an operator token, which an ephemeral Actions runner cannot
+    hold before an identity provider exists — verified: a tick under `ci` on
+    this repo ends `agent-needs-help` at "cannot read an operator token".
+    `ci-bootstrap` is `ci` minus exactly that gate, so the first live run is
+    metered and policy-checked instead of refused.
+    """
+
+    GUARDRAILS = ("token_budget", "policy_dir", "authz_file", "scan_allowlist",
+                  "team", "checks_command", "max_fix_rounds", "sealed_dir")
+
+    def test_bootstrap_is_ci_minus_the_operator_gate_only(self) -> None:
+        ci = profile_config_fields(load_profile("ci"), owner="owner", repo="o/r")
+        boot = profile_config_fields(load_profile("ci-bootstrap"), owner="owner",
+                                     repo="o/r")
+        for key in self.GUARDRAILS:
+            self.assertEqual(ci[key], boot[key], f"{key} must not differ")
+        self.assertTrue(ci["require_operator_token"])
+        self.assertFalse(boot["require_operator_token"])
+        # the gate is the only difference: identity settings are absent, not faked
+        for key in ("token_file", "oidc_jwks", "oidc_issuer", "oidc_audience"):
+            self.assertIsNone(boot[key], key)
+
+    def test_bootstrap_still_demands_the_model_key_forge_and_repo(self) -> None:
+        profile = load_profile("ci-bootstrap")
+        ready = {"ANTHROPIC_API_KEY": "k", "GH_TOKEN": "t"}
+        tools = {"git", "gh", "claude"}
+        which = lambda name: f"/usr/bin/{name}" if name in tools else None
+        self.assertEqual(profile_problems(profile, "o/r", ready, which), [])
+        no_key = profile_problems(profile, "o/r", {"GH_TOKEN": "t"}, which)
+        self.assertTrue(any("model key" in p for p in no_key), no_key)
+        no_repo = profile_problems(profile, "", ready, which)
+        self.assertTrue(any("repo" in p for p in no_repo), no_repo)
+
+    def _tick(self, profile_name: str):
+        from factory.runner.agent import StubAgent
+        from factory.runner.forge import Review, StubForge
+        from factory.runner.gitops import SimGit
+
+        class Hook(StubForge):
+            def create_pr(self, branch, title, body, head_sha):
+                pr = super().create_pr(branch, title, body, head_sha)
+                self.script_reviews(branch, [Review(sha=head_sha,
+                                                    status="completed", findings=[])])
+                return pr
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        evidence = os.path.join(tmp.name, "runs")
+        fields = profile_config_fields(load_profile(profile_name), owner="owner")
+        fields["evidence_dir"] = evidence
+        forge = Hook()
+        forge.seed_ticket(7, "owner", "Digest: ordering",
+                          "## What/Why\nx\n\n## Acceptance criteria\n- [ ] C\n\n"
+                          "## Must not break\n- E\n", labels=[LABEL_READY])
+        runner = Runner(RunnerConfig(owner="owner", **fields), forge, SimGit(),
+                        StubAgent(), evidence_dir=evidence)
+        runner.config.check_runner = lambda: (True, "simulated checks green")
+        outcome = runner.tick()
+        run_dir = os.path.join(evidence, [d for d in os.listdir(evidence)
+                                          if d.startswith("run-issue-7")][0])
+        with open(os.path.join(run_dir, "state.json"), encoding="utf-8") as fh:
+            state = json.load(fh)
+        return outcome, state, forge
+
+    def test_ci_profile_refuses_the_first_tick_without_a_token(self) -> None:
+        outcome, state, forge = self._tick("ci")
+        self.assertEqual(outcome, LABEL_NEEDS_HELP)
+        self.assertIsNone(state.get("budget"))
+        self.assertIn("operator token", forge.comments[7][-1])
+
+    def test_bootstrap_profile_lets_the_first_tick_run_metered_and_governed(self) -> None:
+        outcome, state, _ = self._tick("ci-bootstrap")
+        self.assertEqual(outcome, LABEL_DONE)
+        budget = state.get("budget") or {}
+        self.assertEqual(budget.get("limit_tokens"), 120000)  # the ceiling is live
+        controls = state.get("controls") or {}
+        self.assertEqual(controls.get("profile"), "ci-bootstrap")
+        self.assertEqual(controls.get("policy_dir"), "factory/policy")
+        self.assertEqual(controls.get("authz_file"), "factory/authz/roles.json")
+        self.assertFalse(controls.get("require_operator_token"))
 
 
 class ValidationTests(unittest.TestCase):

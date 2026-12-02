@@ -11,11 +11,28 @@ and one activation step after. Details in §5.
 > absolute path, so `make ci` could not pass on a fresh clone), D2 (`authz roles`
 > raised `IndexError` instead of printing usage), D3 (the delivery's authz verify
 > line omitted `--owner`, so it printed CANNOT). Each has an adoption test.
-> `make ci` is green: **614 tests** (25 + 557 + 32; 4 skipped), `check-links`
-> and `check-workflows --strict` ok. **Not yet done, by design: PR B** — the live
-> workflow still runs no `--profile`, so budget, policy and the operator-token
-> gate do not guard the path that actually runs (D4). G4a/G4c/G4d remain OPEN and
-> `make g4-verify` exits 1 saying so — that is the honest board, not a failure.
+> `make ci` is green: **622 tests** (25 + 565 + 32; 4 skipped), `check-links`
+> and `check-workflows --strict` ok.
+>
+> **Status (PR B — activation).** The live tick now runs under a profile, so the
+> budget ceiling, the policy engine and the role model guard the path that
+> actually runs (D4 closed). A profile is not decoration: it is the only switch
+> for those three. The decision the activation forced — `ci` demands an operator
+> token (`require_operator_token: true`), and an ephemeral Actions runner has
+> nowhere to keep one before an identity provider exists, so `--profile ci`
+> refuses its first tick (verified locally: tick ends `agent-needs-help`,
+> "cannot read an operator token from '.factory/operator-token.json'").
+> The default was therefore **not** silent: the workflow runs **`ci-bootstrap`** —
+> `ci` with the token gate off and *nothing else* changed (budget 120k, policy,
+> authz, scan gate all pinned identical by test) — and `ci` is left strict. The
+> flip to `--profile ci` is the operator's attestation once a realm is live, not a
+> code change. Runs now record a `controls` block in `state.json` (profile, budget,
+> policy dir/backend, authz file, scan allowlist, token gate) so evidence can
+> answer "was policy live in *this* run?" without reading the workflow.
+> `scripts/check-workflows.sh` now fails a tick that names no profile or a profile
+> with no file under `deploy/profiles/`, so this cannot regress quietly.
+> G4a/G4c/G4d remain OPEN and `make g4-verify` exits 1 saying so — that is the
+> honest board, not a failure.
 
 ---
 
@@ -99,7 +116,8 @@ only), no operator-token gate. `scan` (R-019) *is* on by default, and the MCP
 server / loop detection / OIDC are opt-in too. This is documented as
 backward-compatible behaviour, and it is honest — but it means the transform's
 headline controls are not in the live loop yet. This is the most consequential
-finding for the pending first run.
+finding for the pending first run. **Closed in PR B** (see the status block): the
+tick runs `--profile ci-bootstrap`, with the `ci` profile kept strict behind it.
 
 **D5 — generated evidence is committed.** ~35 new `evidence/runs/*` dirs (5 files
 each) plus a 140 KB `evidence/report.html` that is re-rendered on every
@@ -131,7 +149,8 @@ here means "≥70 agree", not "100% agree".
 - **G4b: PARTIAL** — equivalence artifact real; the 7-day shadow week not run.
 - **Streaming loop detection is off by default** and unexercised against a real
   `stream-json` schema (degrades to not-detecting by design).
-- **Operator tokens verified but not required** by the runner path (see D4).
+- **Operator tokens verified but not required** by the bootstrap runner path
+  (see D4) — by decision, until a realm exists.
 - **`merge` remains a playbook, not a feature** — correct, and matches the
   user's own decision.
 - **Zero live runs.** 612 tests, still no real agent run, no real reviewer, no

@@ -59,12 +59,15 @@ jobs:
       - name: Install the agent CLI
         run: npm install --global @anthropic-ai/claude-code@2.1.334
 
-      # Preflight: git, gh, a forge token, --repo, and the agent binary.
-      - name: Preflight (agent, forge, repo)
+      # Preflight: git, gh, a forge token, --repo, and the agent binary —
+      # checked against the PROFILE, so what the profile demands (model key,
+      # policy dir, authz file) fails here in seconds, not an hour in.
+      - name: Preflight (profile, agent, forge, repo)
         env:
           GH_TOKEN: ${{ github.token }}
           FOUNDRY_REPO: ${{ github.repository }}
-        run: python3 -m factory.runner.runner preflight
+          ANTHROPIC_API_KEY: ${{ secrets.AGENT_API_KEY }}
+        run: python3 -m factory.runner.runner preflight --profile ci-bootstrap
 
       - name: Run the factory (one ticket per run)
         env:
@@ -79,7 +82,20 @@ jobs:
           # Pin the model as deliberately as the CLI: an unpinned model is the
           # same unreproducible input as an unpinned binary.
           FOUNDRY_AGENT_MODEL: claude-sonnet-4-5-20250929
-        run: python3 -m factory.runner.runner tick
+        # The profile is not decoration: it is the only thing that switches on
+        # the budget ceiling (120k), the policy engine (factory/policy) and the
+        # role model (factory/authz). Without it the runner falls back to its
+        # hardcoded gates and none of those controls apply (D4 in
+        # deliveries/2026-12-02-upgrade-assessment.md).
+        #
+        # `ci-bootstrap` = `ci` minus the operator-token gate. That gate cannot
+        # be satisfied on an ephemeral runner before an identity provider
+        # exists (verified: `--profile ci` refuses the first tick with
+        # "cannot read an operator token"). Admission is still owner-only via
+        # authz, and no token can grant merge. Flip to `--profile ci` once a
+        # realm is live and the token can be delivered per run — that flip is
+        # the operator's attestation (governance §7).
+        run: python3 -m factory.runner.runner tick --profile ci-bootstrap
       # NOTE: no merge step exists here, by design. Merging is a human act
       # enforced by branch rulesets (docs/factory/governance.md).
 
