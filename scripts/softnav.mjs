@@ -177,6 +177,8 @@ const MAP = await get("/map");
   check(window.location.search === "?node=review", "the address followed the node",
     window.location.search);
   check(node.classList.contains("is-current"), "the node is marked as the one you opened");
+  check(/Right now/.test(dialog.textContent),
+    "the panel carries the number this request read", dialog.textContent.slice(0, 80));
   check(calls.length === 0, "reading a node fetched no page", `${calls.length} reads`);
 
   /* Escape is the dialog's own business; the listener must hand the URL back */

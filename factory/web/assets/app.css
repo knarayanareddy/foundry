@@ -1327,6 +1327,35 @@ main.content { view-transition-name: content; }
   background: var(--surface-3); border: 1px solid var(--border); border-radius: 4px;
 }
 
+/* the live layer: two numbers a node can carry, read on the request */
+.map-live {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 10px 16px 8px; font-size: var(--fs-12); color: var(--text-2);
+  border-bottom: 1px solid var(--border);
+}
+.map-live .quiet {
+  margin-left: auto; font-size: var(--fs-12); color: var(--text-3);
+  text-decoration: none; border-bottom: 1px dotted var(--border-strong);
+}
+.map-live .quiet:hover { color: var(--text); border-bottom-color: currentColor; }
+.node .nums { pointer-events: none; }
+.node .nstat {
+  font-size: var(--fs-11); font-weight: 600; fill: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.node .nstop {
+  font-size: var(--fs-11); font-weight: 700; fill: var(--warn);
+  font-variant-numeric: tabular-nums; cursor: help;
+}
+.node.is-warn .nstop { fill: var(--warn); }
+.node.is-dim .nums { opacity: .35; }
+.map-legend .nstat-key::before,
+.map-legend .nstop-key::before {
+  content: ""; width: 9px; height: 9px; border-radius: 2px; background: var(--text-3);
+}
+.map-legend .nstat-key, .map-legend .nstop-key { display: inline-flex; }
+.map-legend .nstop-key::before { background: var(--warn); }
+
 .map-dialog {
   width: min(640px, 92vw); max-height: 84vh; padding: 0; color: var(--text);
   background: var(--surface); border: 1px solid var(--border-strong);

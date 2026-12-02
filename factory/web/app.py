@@ -264,7 +264,8 @@ class Handler(BaseHTTPRequestHandler):
                        "security": screens_proof.security}[slug](root, tab)
         elif slug == "map":
             content = screens_map.map_screen(root, query.get("node", ""),
-                                             query.get("kind", ""), query.get("q", ""))
+                                             query.get("kind", ""), query.get("q", ""),
+                                             live=query.get("live", "") != "0")
         elif slug in SIMPLE_SCREENS:
             content = SIMPLE_SCREENS[slug](root)
         elif slug == "jobs":
