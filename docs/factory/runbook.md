@@ -160,6 +160,15 @@ python3 -m factory.runner.runner replay <run-id>
     # Deterministic: same directory in, same bytes out, so a run can be frozen
     # as an eval fixture. `--json` for machines.
 make kpi                 # now includes cost: total, per run, per opened PR
+make board               # the ten-run page: last 10 runs as a table
+    # one row per run: outcome, fix rounds, tokens, dollars (estimated share
+    # named), integrity verdict, ledger head. Rows come from `replay`, so both
+    # hash chains are verified for every row and a broken run is shown as
+    # BROKEN in place — never dropped from the table. Totals are computed over
+    # the visible window and say "per done run" (agent-done), not "per merged".
+    # Writes evidence/final/runs.html (gitignored: regenerate it, don't review
+    # it) and prints the markdown table. Exit 1 if any chain is broken, so CI
+    # can gate on it. `--json` for machines, `--runs N` to widen the window.
 python3 -m factory.runner.runner status                  # gate file present?
 make kpi            # (Stage 2) KPI table from evidence/
 make doctor         # environment sanity

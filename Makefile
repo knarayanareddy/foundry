@@ -1,7 +1,7 @@
 # Foundry — one command per stage of the loop
 PY ?= python3
 
-.PHONY: help dev test lint ci simulate doctor seed digest digest-stale kpi monitor status-page verify-ledger policy-equivalence shadow-audit g4-verify protect protect-check clean
+.PHONY: help dev test lint ci simulate doctor seed digest digest-stale kpi monitor status-page verify-ledger policy-equivalence shadow-audit g4-verify board protect protect-check clean
 
 help:
 	@echo "make dev          run Pulse locally"
@@ -13,6 +13,7 @@ help:
 	@echo "make seed         demo data | make digest  generate today's digest"
 	@echo "make monitor      synthetic Pulse checks -> evidence/monitoring/"
 	@echo "make kpi          KPI table from evidence/runs/"
+	@echo "make board        last 10 runs -> evidence/final/runs.html (exit 1 if a chain is broken)"
 	@echo "make digest-stale idempotent digest (regenerates only when stale)"
 	@echo "make verify-ledger RUN=<run-id>  verify a run's audit ledger chain"
 	@echo "make status-page  KPI page -> evidence/final/ + evidence report -> evidence/report.html"
@@ -65,6 +66,13 @@ monitor:
 
 kpi:
 	$(PY) -m factory.kpi
+
+# The ten-run page: what happened, what it cost, whether the evidence holds up.
+# Renders to a file because a board is for looking at; it still prints the table
+# and exits 1 if any run's journal or ledger fails verification, so CI can gate.
+board:
+	-$(PY) -m factory.board --runs 10 --html --out evidence/final/runs.html
+	$(PY) -m factory.board --runs 10
 
 digest-stale:
 	$(PY) -m pulse.jobs digest --if-stale
