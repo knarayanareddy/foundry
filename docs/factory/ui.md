@@ -345,6 +345,10 @@ three steps, not one:
 What the console will never do: merge, push, close a ticket, delete evidence, or
 run an arbitrary command. Those stay human acts with human evidence.
 
+What this console does not yet show is the machine itself — the gates, lanes and
+evidence in the order they run. `super-board.md` is the assessment of the one
+project that does that well, and the short list of what is worth taking from it.
+
 The same registry is the only write surface an assistant gets. `python3 -m
 factory.mcp` publishes the console's reads and its named jobs over the Model
 Context Protocol, so a desktop agent can ask what is blocking the gate or start a
