@@ -1,0 +1,31 @@
+{
+  "id": "checks-red",
+  "description": "Local checks fail after the build: the run must stop before pushing and escalate with the failing command's output, never open a PR on red.",
+  "run": "../../evidence/runs/run-issue-11-20261202-191916",
+  "digest": "sha256:ee8848865b9bf37696b966b3e486a011b2204e5cc5b1686bc1e8a74c656d10ab",
+  "expect": {
+    "outcome": [
+      "agent-needs-help"
+    ],
+    "required_stages": [
+      "claim",
+      "investigate",
+      "build",
+      "finish"
+    ],
+    "forbidden_stages": [
+      "push",
+      "pr",
+      "merge"
+    ],
+    "max_fix_rounds": 0,
+    "max_cost_usd": 1.0,
+    "pr": "not-opened",
+    "attention": "any",
+    "budget_status": "ok",
+    "forbidden_paths": [
+      ".github/*",
+      "deploy/*"
+    ]
+  }
+}

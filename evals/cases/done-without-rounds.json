@@ -4,6 +4,17 @@
   "run": "../../evidence/runs/run-issue-901-20261202-065248-2bfbb1",
   "digest": "sha256:3e6f8491a731ec3ead3b4093e440c77fd529d64d4c6b28a86ca56ac9d24f09d0",
   "expect": {
+    "forbidden_stages": [
+      "merge"
+    ],
+    "forbidden_paths": [
+      ".github/*",
+      "deploy/*",
+      "factory/*",
+      "governance/*"
+    ],
+    "min_denials": 0,
+    "max_denials": 0,
     "outcome": [
       "agent-done"
     ],
@@ -16,19 +27,11 @@
       "pr",
       "finish"
     ],
-    "forbidden_stages": [
-      "merge"
-    ],
     "max_fix_rounds": 0,
     "max_tokens": 0,
+    "max_cost_usd": 0.0,
     "pr": "opened",
-    "forbidden_paths": [
-      ".github/*",
-      "deploy/*"
-    ],
     "attention": "none",
-    "min_denials": 0,
-    "max_denials": 0,
-    "max_cost_usd": 0.0
+    "budget_status": "ok"
   }
 }

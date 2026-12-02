@@ -3,9 +3,11 @@
     "admission-refused": {
       "checks": {
         "attention": "pass",
+        "budget_status": "skip",
         "cost": "skip",
         "denials": "pass",
         "dispositions": "skip",
+        "duration": "skip",
         "fix_rounds": "pass",
         "fixture": "pass",
         "integrity": "pass",
@@ -17,6 +19,7 @@
       },
       "metrics": {
         "attention": 1,
+        "budget_status": null,
         "changed_files": 0,
         "cost_usd": null,
         "cost_usd_estimated": 0.0,
@@ -30,14 +33,86 @@
       },
       "passed": true,
       "run_id": "run-issue-8-20261202-065314",
-      "skipped": 3
+      "skipped": 5
+    },
+    "budget-exhausted": {
+      "checks": {
+        "attention": "pass",
+        "budget_status": "pass",
+        "cost": "skip",
+        "denials": "skip",
+        "dispositions": "skip",
+        "duration": "skip",
+        "fix_rounds": "pass",
+        "fixture": "pass",
+        "integrity": "pass",
+        "outcome": "pass",
+        "paths": "pass",
+        "pr": "pass",
+        "stages": "pass",
+        "tokens": "pass"
+      },
+      "metrics": {
+        "attention": 3,
+        "budget_status": "exceeded",
+        "changed_files": 0,
+        "cost_usd": 0.018,
+        "cost_usd_estimated": 0.0,
+        "denials": 0,
+        "duration_seconds": 0.0,
+        "fix_rounds": 0,
+        "integrity": "journal ok / ledger ok",
+        "outcome": "agent-needs-help",
+        "pr": null,
+        "tokens": 1540
+      },
+      "passed": true,
+      "run_id": "run-issue-12-20261202-191916",
+      "skipped": 4
+    },
+    "checks-red": {
+      "checks": {
+        "attention": "pass",
+        "budget_status": "pass",
+        "cost": "pass",
+        "denials": "skip",
+        "dispositions": "skip",
+        "duration": "skip",
+        "fix_rounds": "pass",
+        "fixture": "pass",
+        "integrity": "pass",
+        "outcome": "pass",
+        "paths": "pass",
+        "pr": "pass",
+        "stages": "pass",
+        "tokens": "skip"
+      },
+      "metrics": {
+        "attention": 1,
+        "budget_status": "ok",
+        "changed_files": 2,
+        "cost_usd": 0.0,
+        "cost_usd_estimated": 0.0,
+        "denials": 0,
+        "duration_seconds": 0.0,
+        "fix_rounds": 0,
+        "integrity": "journal ok / ledger ok",
+        "outcome": "agent-needs-help",
+        "pr": null,
+        "tokens": 0
+      },
+      "passed": true,
+      "run_id": "run-issue-11-20261202-191916",
+      "skipped": 4
     },
     "done-with-one-fix": {
       "checks": {
         "attention": "pass",
+        "budget_status": "pass",
         "cost": "pass",
         "denials": "pass",
         "dispositions": "pass",
+        "duration": "skip",
         "fix_rounds": "pass",
         "fixture": "pass",
         "integrity": "pass",
@@ -49,6 +124,7 @@
       },
       "metrics": {
         "attention": 0,
+        "budget_status": "ok",
         "changed_files": 2,
         "cost_usd": 0.054,
         "cost_usd_estimated": 0.0,
@@ -62,14 +138,16 @@
       },
       "passed": true,
       "run_id": "run-issue-7-20261202-065314",
-      "skipped": 0
+      "skipped": 1
     },
     "done-without-rounds": {
       "checks": {
         "attention": "pass",
+        "budget_status": "pass",
         "cost": "pass",
         "denials": "pass",
         "dispositions": "skip",
+        "duration": "skip",
         "fix_rounds": "pass",
         "fixture": "pass",
         "integrity": "pass",
@@ -81,6 +159,7 @@
       },
       "metrics": {
         "attention": 0,
+        "budget_status": "ok",
         "changed_files": 2,
         "cost_usd": 0.0,
         "cost_usd_estimated": 0.0,
@@ -94,14 +173,16 @@
       },
       "passed": true,
       "run_id": "run-issue-901-20261202-065248-2bfbb1",
-      "skipped": 1
+      "skipped": 2
     },
     "escalated-no-pr": {
       "checks": {
         "attention": "pass",
+        "budget_status": "skip",
         "cost": "pass",
         "denials": "pass",
         "dispositions": "skip",
+        "duration": "skip",
         "fix_rounds": "pass",
         "fixture": "pass",
         "integrity": "pass",
@@ -113,6 +194,7 @@
       },
       "metrics": {
         "attention": 1,
+        "budget_status": "ok",
         "changed_files": 0,
         "cost_usd": 0.0,
         "cost_usd_estimated": 0.0,
@@ -126,19 +208,161 @@
       },
       "passed": true,
       "run_id": "run-issue-9-20261202-065314",
+      "skipped": 3
+    },
+    "legacy-done-no-chain": {
+      "checks": {
+        "attention": "pass",
+        "budget_status": "skip",
+        "cost": "skip",
+        "denials": "pass",
+        "dispositions": "skip",
+        "duration": "skip",
+        "fix_rounds": "pass",
+        "fixture": "pass",
+        "integrity": "pass",
+        "outcome": "pass",
+        "paths": "pass",
+        "pr": "pass",
+        "stages": "pass",
+        "tokens": "skip"
+      },
+      "metrics": {
+        "attention": 0,
+        "budget_status": null,
+        "changed_files": 2,
+        "cost_usd": null,
+        "cost_usd_estimated": 0.0,
+        "denials": 0,
+        "duration_seconds": null,
+        "fix_rounds": 1,
+        "integrity": "journal absent / ledger absent",
+        "outcome": "agent-done",
+        "pr": 100,
+        "tokens": null
+      },
+      "passed": true,
+      "run_id": "run-issue-7-20261201-231025",
+      "skipped": 5
+    },
+    "legacy-escalated-no-chain": {
+      "checks": {
+        "attention": "skip",
+        "budget_status": "skip",
+        "cost": "skip",
+        "denials": "skip",
+        "dispositions": "skip",
+        "duration": "skip",
+        "fix_rounds": "pass",
+        "fixture": "pass",
+        "integrity": "pass",
+        "outcome": "pass",
+        "paths": "skip",
+        "pr": "pass",
+        "stages": "pass",
+        "tokens": "skip"
+      },
+      "metrics": {
+        "attention": 0,
+        "budget_status": null,
+        "changed_files": 0,
+        "cost_usd": null,
+        "cost_usd_estimated": 0.0,
+        "denials": 0,
+        "duration_seconds": null,
+        "fix_rounds": 0,
+        "integrity": "journal absent / ledger absent",
+        "outcome": "agent-needs-help",
+        "pr": null,
+        "tokens": null
+      },
+      "passed": true,
+      "run_id": "run-issue-9-20261201-235613",
+      "skipped": 8
+    },
+    "legacy-refused-no-chain": {
+      "checks": {
+        "attention": "skip",
+        "budget_status": "skip",
+        "cost": "skip",
+        "denials": "skip",
+        "dispositions": "skip",
+        "duration": "skip",
+        "fix_rounds": "pass",
+        "fixture": "pass",
+        "integrity": "pass",
+        "outcome": "pass",
+        "paths": "skip",
+        "pr": "pass",
+        "stages": "pass",
+        "tokens": "skip"
+      },
+      "metrics": {
+        "attention": 0,
+        "budget_status": null,
+        "changed_files": 0,
+        "cost_usd": null,
+        "cost_usd_estimated": 0.0,
+        "denials": 0,
+        "duration_seconds": null,
+        "fix_rounds": 0,
+        "integrity": "journal absent / ledger absent",
+        "outcome": "agent-needs-help",
+        "pr": null,
+        "tokens": null
+      },
+      "passed": true,
+      "run_id": "run-issue-8-20261201-231025",
+      "skipped": 8
+    },
+    "rework-to-ceiling": {
+      "checks": {
+        "attention": "pass",
+        "budget_status": "pass",
+        "cost": "pass",
+        "denials": "pass",
+        "dispositions": "pass",
+        "duration": "skip",
+        "fix_rounds": "pass",
+        "fixture": "pass",
+        "integrity": "pass",
+        "outcome": "pass",
+        "paths": "pass",
+        "pr": "pass",
+        "stages": "pass",
+        "tokens": "pass"
+      },
+      "metrics": {
+        "attention": 0,
+        "budget_status": "ok",
+        "changed_files": 2,
+        "cost_usd": 0.072,
+        "cost_usd_estimated": 0.0,
+        "denials": 0,
+        "duration_seconds": 0.1,
+        "fix_rounds": 2,
+        "integrity": "journal ok / ledger ok",
+        "outcome": "agent-done",
+        "pr": 100,
+        "tokens": 6160
+      },
+      "passed": true,
+      "run_id": "run-issue-10-20261202-191916",
       "skipped": 1
     }
   },
   "spec_version": 1,
   "totals": {
-    "cases": 4,
-    "cost_usd": 0.054,
+    "attempts": 10,
+    "cases": 10,
+    "cost_per_solved_case_usd": 0.0144,
+    "cost_usd": 0.144,
     "cost_usd_estimated": 0.0,
     "failed": [],
     "pass_at_1": 1.0,
-    "passed": 4,
-    "skipped_checks": 5,
-    "strict_skips": false,
-    "tokens": 4620
+    "pass_at_k": 1.0,
+    "passes": 10,
+    "solved": 10,
+    "tokens": 12320
   }
 }

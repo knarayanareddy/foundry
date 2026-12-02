@@ -1,0 +1,23 @@
+{
+  "id": "legacy-refused-no-chain",
+  "description": "The same refusal contract on pre-chain evidence: a missing acceptance criteria section is still refused, with no PR.",
+  "run": "../../evidence/runs/run-issue-8-20261201-231025",
+  "digest": "sha256:16848f647763f09dc1b91e5db862c31de31232f4f04cdbab9028a227398ab2fb",
+  "expect": {
+    "outcome": [
+      "agent-needs-help"
+    ],
+    "required_stages": [
+      "admission",
+      "finish"
+    ],
+    "forbidden_stages": [
+      "build",
+      "push",
+      "pr",
+      "merge"
+    ],
+    "max_fix_rounds": 0,
+    "pr": "not-opened"
+  }
+}

@@ -15,8 +15,9 @@ import unittest
 
 from factory.evals.case import CaseError, digest_run, load_case, load_cases
 from factory.evals.cli import main
-from factory.evals.score import aggregate, score_case
-from factory.runner.journal import Journal
+from factory.evals.score import (AttemptSet, aggregate, aggregate_attempts, score_case,
+                                 strict)
+from factory.runner.journal import GENESIS, Journal, event_hash
 from factory.runner.ledger import Ledger
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -61,6 +62,35 @@ def _make_run(root: str, run_id: str = "run-issue-1-20261202-000001", *,
     return run_dir
 
 
+def _write_clocked_journal(run_dir: str, run_id: str, seconds: float) -> None:
+    """A verified journal whose two events are `seconds` apart.
+
+    The chain is built by hand because `Journal.append` stamps `now()`: a wall
+    clock anyone can test has to be forged deliberately, and the hash chain is
+    what makes the forgery verifiable rather than merely claimed.
+    """
+    from datetime import datetime, timedelta, timezone
+    start = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+    prev = GENESIS
+    lines = []
+    for index, offset in enumerate((0.0, seconds)):
+        event = {
+            "seq": index,
+            "ts": (start + timedelta(seconds=offset)).isoformat(),
+            "run_id": run_id,
+            "kind": "log",
+            "stage": None,
+            "actor": "runner",
+            "payload": {"message": f"step {index}"},
+            "prev_hash": prev,
+        }
+        event["hash"] = event_hash(event)
+        prev = event["hash"]
+        lines.append(json.dumps(event, sort_keys=True, separators=(",", ":")))
+    with open(os.path.join(run_dir, "journal.jsonl"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
 def _write_case(directory: str, case_id: str, run_dir: str, expect: dict,
                 digest: str | None = None) -> str:
     os.makedirs(directory, exist_ok=True)
@@ -96,6 +126,31 @@ class ShippedCaseTests(unittest.TestCase):
     def test_shipped_cases_carry_their_reason(self) -> None:
         for case in load_cases(SHIPPED_CASES):
             self.assertTrue(case.description, case.case_id)
+
+
+class ShippedSetShapeTests(unittest.TestCase):
+    """The set has to span behaviours, not just repeat the happy path."""
+
+    def setUp(self) -> None:
+        self.cases = load_cases(SHIPPED_CASES)
+
+    def test_the_set_is_bigger_than_a_demo(self) -> None:
+        self.assertGreaterEqual(len(self.cases), 10)
+
+    def test_the_set_covers_old_evidence_a_budget_stop_and_rework(self) -> None:
+        by_id = {c.case_id: c for c in self.cases}
+        self.assertTrue(any("no-chain" in c.case_id for c in self.cases),
+                        "no case grades pre-chain evidence")
+        self.assertIn("exceeded", [by_id[c.case_id].expect.get("budget_status")
+                                   for c in self.cases])
+        self.assertGreaterEqual(max(c.expect.get("max_fix_rounds", 0) for c in self.cases), 2)
+
+    def test_every_case_asserts_a_terminal_contract(self) -> None:
+        # an escalation is a contract too: two of the four permutations below
+        # must be present, or the set only measures wins
+        outcomes = {tuple(c.expect["outcome"]) for c in self.cases}
+        self.assertIn(("agent-done",), outcomes)
+        self.assertIn(("agent-needs-help",), outcomes)
 
 
 class CaseFileTests(unittest.TestCase):
@@ -217,6 +272,51 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(check.status, "fail")
         self.assertIn("unresolved: 2", check.detail)
 
+    def test_budget_status_is_scored_not_just_reported(self) -> None:
+        ok = self._score({"outcome": ["agent-done"], "budget_status": "ok"},
+                         budget={"spent_tokens": 10, "cost_usd": 0.0, "status": "ok"})
+        self.assertEqual(self._status(ok, "budget_status"), "pass")
+        exceeded = self._score({"outcome": ["agent-needs-help"], "budget_status": "ok"},
+                               outcome="agent-needs-help",
+                               budget={"spent_tokens": 1540, "limit_tokens": 1000,
+                                       "cost_usd": 0.018, "status": "exceeded"})
+        check = next(c for c in exceeded.checks if c.name == "budget_status")
+        self.assertEqual(check.status, "fail")
+        self.assertIn("exceeded", check.detail)
+
+    def test_wall_clock_is_skipped_on_simulated_evidence_with_a_reason(self) -> None:
+        run_dir = _make_run(self.tmp, run_id="run-sim",
+                            budget={"spent_tokens": 10, "cost_usd": 0.0, "status": "ok"})
+        with open(os.path.join(run_dir, "state.json"), encoding="utf-8") as fh:
+            state = json.load(fh)
+        state["agent"] = {"model": "simulated", "version": "stub"}
+        with open(os.path.join(run_dir, "state.json"), "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+        path = _write_case(self.tmp, "sim", run_dir,
+                           {"outcome": ["agent-done"], "max_duration_seconds": 60})
+        check = next(c for c in score_case(load_case(path)).checks if c.name == "duration")
+        self.assertEqual(check.status, "skip")
+        self.assertIn("placeholder", check.detail)
+
+    def test_wall_clock_is_enforced_on_real_evidence(self) -> None:
+        # no ledger either: its entries carry real timestamps, and the span is
+        # min/max across both chains — the fixture must have exactly one clock
+        run_dir = _make_run(self.tmp, run_id="run-real", journal=False, ledger=False)
+        _write_clocked_journal(run_dir, "run-real", seconds=300)
+        path = _write_case(self.tmp, "slow", run_dir,
+                           {"outcome": ["agent-done"], "max_duration_seconds": 60})
+        check = next(c for c in score_case(load_case(path)).checks if c.name == "duration")
+        self.assertEqual(check.status, "fail")
+        self.assertIn("300.0s of 60.0s", check.detail)
+
+    def test_wall_clock_passes_under_the_ceiling(self) -> None:
+        run_dir = _make_run(self.tmp, run_id="run-ok", journal=False, ledger=False)
+        _write_clocked_journal(run_dir, "run-ok", seconds=30)
+        path = _write_case(self.tmp, "fast", run_dir,
+                           {"outcome": ["agent-done"], "max_duration_seconds": 60})
+        self.assertEqual(next(c for c in score_case(load_case(path)).checks
+                              if c.name == "duration").status, "pass")
+
     def test_attention_expectation_both_ways(self) -> None:
         quiet = self._score({"outcome": ["agent-needs-help"], "attention": "any"})
         self.assertEqual(self._status(quiet, "attention"), "fail")
@@ -313,6 +413,59 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(aggregate([result], strict_skips=True)["passed"], 0)
 
 
+class AttemptAggregationTests(unittest.TestCase):
+    """One sample is an anecdote; k attempts are a distribution."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _result(self, run_id: str, outcome: str, cost: float):
+        run_dir = _make_run(self.tmp, run_id=run_id, outcome=outcome,
+                            budget={"spent_tokens": 100, "cost_usd": cost,
+                                    "cost_usd_estimated": 0.0, "status": "ok"})
+        path = _write_case(self.tmp, f"case-{run_id}", run_dir, {"outcome": ["agent-done"]})
+        return score_case(load_case(path))
+
+    def test_pass_at_1_is_the_mean_and_pass_at_k_is_any(self) -> None:
+        attempts = [self._result("run-a", "agent-done", 0.10),
+                    self._result("run-b", "agent-needs-help", 0.05),
+                    self._result("run-c", "agent-needs-help", 0.07)]
+        group = AttemptSet("case", attempts)
+        self.assertEqual((group.k, group.passes), (3, 1))
+        self.assertAlmostEqual(group.pass_at_1, 0.3333, places=4)
+        self.assertTrue(group.pass_at_k)
+        totals = aggregate_attempts([group])
+        self.assertEqual((totals["cases"], totals["attempts"], totals["passes"]), (1, 3, 1))
+        self.assertEqual(totals["solved"], 1)
+        self.assertAlmostEqual(totals["cost_usd"], 0.22, places=6)
+
+    def test_spread_reports_the_tail_a_mean_hides(self) -> None:
+        group = AttemptSet("case", [self._result("run-a", "agent-done", 0.10),
+                                    self._result("run-b", "agent-done", 0.30)])
+        spread = group.spread()["cost_usd"]
+        self.assertAlmostEqual(spread["mean"], 0.20, places=6)
+        self.assertAlmostEqual(spread["min"], 0.10, places=6)
+        self.assertAlmostEqual(spread["max"], 0.30, places=6)
+        self.assertGreater(spread["stddev"], 0.0)
+
+    def test_k_of_zero_is_not_a_pass(self) -> None:
+        group = AttemptSet("case", [])
+        self.assertFalse(group.pass_at_k)
+        self.assertEqual(aggregate_attempts([group])["pass_at_k"], 0.0)
+
+    def test_strict_copy_does_not_flip_the_original(self) -> None:
+        run_dir = _make_run(self.tmp, run_id="run-skip")
+        result = score_case(load_case(_write_case(self.tmp, "case", run_dir,
+                                                  {"outcome": ["agent-done"]})))
+        self.assertTrue(result.passed)
+        tightened = strict(result)
+        self.assertFalse(tightened.passed)
+        self.assertTrue(result.passed)          # the share turned red, not the object
+        self.assertNotEqual([c.status for c in result.checks],
+                            [c.status for c in tightened.checks])
+
+
 class CliTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.mkdtemp()
@@ -378,6 +531,64 @@ class CliTests(unittest.TestCase):
         code, out, _ = self.run_cli(["--digest", run_dir])
         self.assertEqual(code, 0)
         self.assertIn(digest_run(run_dir), out)
+
+
+class CompareTests(unittest.TestCase):
+    """Two revisions, one case set: the table a harness change is argued from."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.cases = os.path.join(self.tmp, "cases")
+        self.frozen = _make_run(self.tmp, run_id="run-frozen")
+        _write_case(self.cases, "case", self.frozen, {"outcome": ["agent-done"]})
+        self.rev_a = os.path.join(self.tmp, "revA")
+        self.rev_b = os.path.join(self.tmp, "revB")
+
+    def _rev(self, root: str, run_id: str, **kwargs) -> None:
+        target = _make_run(os.path.join(root, "case"), run_id=run_id, **kwargs)
+        self.assertTrue(os.path.isdir(target))
+
+    def test_two_passing_revisions_exit_zero_with_totals(self) -> None:
+        self._rev(self.rev_a, "run-a", budget={"spent_tokens": 1000, "cost_usd": 0.10,
+                                               "cost_usd_estimated": 0.0, "status": "ok"})
+        self._rev(self.rev_b, "run-b", budget={"spent_tokens": 800, "cost_usd": 0.08,
+                                               "cost_usd_estimated": 0.0, "status": "ok"})
+        code, out, _ = _capture(["--cases", self.cases, "--compare", self.rev_a, self.rev_b])
+        self.assertEqual(code, 0)
+        self.assertIn("compare:", out)
+        self.assertIn("per solved case", out)
+        self.assertIn("Deltas are reported, never scored", out)
+
+    def test_a_revision_that_breaks_the_contract_exits_one(self) -> None:
+        self._rev(self.rev_a, "run-a")
+        self._rev(self.rev_b, "run-b", outcome="agent-needs-help")
+        code, out, _ = _capture(["--cases", self.cases, "--compare", self.rev_a, self.rev_b])
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL", out)
+
+    def test_a_revision_with_no_evidence_is_not_run(self) -> None:
+        self._rev(self.rev_a, "run-a")
+        os.makedirs(self.rev_b)
+        code, out, _ = _capture(["--cases", self.cases, "--compare", self.rev_a, self.rev_b])
+        self.assertEqual(code, 1)
+        self.assertIn("not run", out)
+
+
+class CoverageTests(unittest.TestCase):
+    def test_coverage_names_the_behaviours_and_the_unclaimed_evidence(self) -> None:
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cases = os.path.join(tmp, "cases")
+        evidence = os.path.join(tmp, "evidence")
+        claimed = _make_run(evidence, run_id="run-claimed")
+        _make_run(evidence, run_id="run-unclaimed", outcome="agent-needs-help")
+        _write_case(cases, "case", claimed, {"outcome": ["agent-done"]})
+        code, out, _ = _capture(["--cases", cases, "--coverage", "--evidence", evidence])
+        self.assertEqual(code, 0)
+        self.assertIn("coverage: 1 case(s)", out)
+        self.assertIn("run-unclaimed", out)
+        self.assertIn("unclaimed evidence", out)
 
 
 class BaselineTests(unittest.TestCase):
@@ -480,6 +691,20 @@ class CandidateTests(unittest.TestCase):
                                  "--baseline", os.path.join(self.tmp, "none.json")])
         self.assertEqual(code, 1)
         self.assertIn("not run", out)
+
+    def test_a_case_directory_with_attempts_scores_a_distribution(self) -> None:
+        base = os.path.join(self.candidate, "case")
+        shutil.copytree(self.run_dir, os.path.join(base, "attempt-1"))
+        shutil.copytree(self.run_dir, os.path.join(base, "attempt-2"))
+        code, out, _ = _capture(["--cases", self.cases, "--candidate", self.candidate,
+                                 "--baseline", os.path.join(self.tmp, "none.json"), "--json"])
+        payload = json.loads(out)
+        group = payload["candidate"]["cases"][0]
+        self.assertEqual(group["k"], 2)
+        self.assertEqual(group["passes"], 2)
+        self.assertEqual(group["pass_at_k"], True)
+        self.assertIn("cost_usd", group["spread"])
+        self.assertEqual(code, 0)
 
     def test_candidate_may_be_named_by_run_id(self) -> None:
         shutil.copytree(self.run_dir, os.path.join(self.candidate, "run-frozen"))

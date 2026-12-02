@@ -167,9 +167,13 @@ make eval                # the eval set: frozen cases + hidden checks -> pass@1
     # Every check reads evidence `replay` has already chain-verified, so a
     # tampered run cannot score. `--candidate DIR` scores *new* evidence for the
     # same cases and reports token/cost/round deltas - unset cases report
-    # "not run" and fail, never pass by absence. `evals/baseline.json` records
-    # the judgement; any difference is drift (exit 1), because a changed verdict
-    # is a review event. Gates `make ci`. See evals/README.md.
+    # "not run" and fail, never pass by absence. A case directory holding
+    # several attempt dirs scores a distribution (pass@1, pass@k, spread).
+    # `--compare A B` scores two revisions over the whole set (cost per solved
+    # case included); `--coverage` prints the behaviour matrix and the evidence
+    # no case claims. `evals/baseline.json` records the judgement; any difference
+    # is drift (exit 1), because a changed verdict is a review event. Gates
+    # `make ci`. See evals/README.md.
 make board               # the ten-run page: last 10 runs as a table
     # one row per run: outcome, fix rounds, tokens, dollars (estimated share
     # named), integrity verdict, ledger head. Rows come from `replay`, so both

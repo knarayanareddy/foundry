@@ -49,6 +49,8 @@ EXPECT_KEYS = {
     "max_denials",                  # int
     "dispositions_resolved",        # bool: every review disposition is "fixed"
     "attention",                    # "any" | "none": decisions flagged for a human
+    "budget_status",               # "ok" | "warn" | "exceeded": the meter's own verdict
+    "max_duration_seconds",        # float: wall clock ceiling (real runs only)
 }
 #: Expectations that must be present on every case, or it is not a case.
 REQUIRED_EXPECT = ("outcome",)
@@ -127,6 +129,12 @@ def _expect(case_path: str, raw: object) -> dict:
         raise CaseError(f"{case_path}: expect.dispositions_resolved must be true or false")
     if "attention" in expect and expect["attention"] not in ("any", "none"):
         raise CaseError(f"{case_path}: expect.attention must be 'any' or 'none'")
+    if "budget_status" in expect and expect["budget_status"] not in ("ok", "warn", "exceeded"):
+        raise CaseError(f"{case_path}: expect.budget_status must be ok, warn or exceeded")
+    if "max_duration_seconds" in expect and (
+            not isinstance(expect["max_duration_seconds"], (int, float))
+            or expect["max_duration_seconds"] <= 0):
+        raise CaseError(f"{case_path}: expect.max_duration_seconds must be a positive number")
     return expect
 
 
