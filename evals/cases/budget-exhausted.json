@@ -1,0 +1,32 @@
+{
+  "id": "budget-exhausted",
+  "description": "The meter stops the run before the build: the outcome is an escalation naming the overspend, not a PR. The ceiling is enforced mid-run, so the recorded spend can exceed the limit by at most one charge - the case pins that bounded overshoot rather than pretending it is exact.",
+  "run": "../../evidence/runs/run-issue-12-20261202-191916",
+  "digest": "sha256:f679a008d99240cc1b32638b2f46bf20538510506632dadd2aabdd96adddc0e5",
+  "expect": {
+    "outcome": [
+      "agent-needs-help"
+    ],
+    "required_stages": [
+      "claim",
+      "budget",
+      "finish"
+    ],
+    "forbidden_stages": [
+      "build",
+      "push",
+      "pr",
+      "merge"
+    ],
+    "max_fix_rounds": 0,
+    "max_tokens": 2000,
+    "pr": "not-opened",
+    "attention": "any",
+    "budget_status": "exceeded",
+    "forbidden_paths": [
+      ".github/*",
+      "deploy/*",
+      "pulse/*"
+    ]
+  }
+}

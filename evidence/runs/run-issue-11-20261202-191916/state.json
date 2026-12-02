@@ -1,0 +1,59 @@
+{
+  "agent": {
+    "version": "stub"
+  },
+  "base_sha": "sha-main-0",
+  "branch": "agent/issue-11-digest-blockers-first-ordering-checks-re",
+  "budget": {
+    "charges": [
+      {
+        "cost_source": "unpriced",
+        "cost_usd": 0.0,
+        "stage": "wisdom",
+        "tokens": 0
+      },
+      {
+        "cost_source": "unpriced",
+        "cost_usd": 0.0,
+        "stage": "build",
+        "tokens": 0
+      }
+    ],
+    "cost_usd": 0.0,
+    "cost_usd_estimated": 0.0,
+    "fraction": null,
+    "limit_tokens": null,
+    "spent_tokens": 0,
+    "status": "ok"
+  },
+  "changed_files": [
+    "pulse/digest.py",
+    "tests/test_digest.py"
+  ],
+  "controls": {
+    "authz_file": null,
+    "policy_backend": "json",
+    "policy_dir": null,
+    "profile": null,
+    "require_operator_token": false,
+    "scan_allowlist": "factory/scan-allowlist.json",
+    "team": "solo",
+    "token_budget": null
+  },
+  "head_sha": "sha-1",
+  "outcome": "agent-needs-help",
+  "prompts": {
+    "build": "d15d12807c414c07",
+    "wisdom": "ac972b4877d8c205"
+  },
+  "run_id": "run-issue-11-20261202-191916",
+  "stages": {
+    "build": "2026-12-02T19:19:16+00:00",
+    "claim": "2026-12-02T19:19:16+00:00",
+    "finish": "2026-12-02T19:19:16+00:00",
+    "investigate": "2026-12-02T19:19:16+00:00",
+    "provenance": "2026-12-02T19:19:16+00:00"
+  },
+  "started_at": "2026-12-02T19:19:16+00:00",
+  "ticket": 11
+}

@@ -240,6 +240,38 @@ def score_case(case: EvalCase, run_dir: str | None = None) -> CaseResult:
     else:
         result.checks.append(Check("dispositions", SKIP, "no expectation in the case"))
 
+    if "budget_status" in expect:
+        actual = budget.get("status")
+        want = expect["budget_status"]
+        if actual is None:
+            result.checks.append(Check("budget_status", SKIP, "no budget meter on this run"))
+        else:
+            result.checks.append(Check(
+                "budget_status", PASS if actual == want else FAIL,
+                f"{actual}" + ("" if actual == want else f" (expected {want})")))
+    else:
+        result.checks.append(Check("budget_status", SKIP, "no expectation in the case"))
+
+    # Wall clock. On a simulated run the timestamps are a placeholder, so the
+    # honest answer is "this evidence cannot answer it" - not a pass earned from
+    # a 0.1s stub. The check becomes real the moment a live run exists.
+    simulated = str(((state.get("agent") or {}).get("model") or "")).lower() == "simulated"
+    duration = s["duration_seconds"]
+    if "max_duration_seconds" in expect:
+        limit = expect["max_duration_seconds"]
+        if simulated:
+            result.checks.append(Check(
+                "duration", SKIP,
+                f"simulated run: the {duration}s span is a placeholder, not a wall clock"))
+        elif duration is None:
+            result.checks.append(Check("duration", SKIP, "no clock in this evidence"))
+        else:
+            result.checks.append(Check(
+                "duration", PASS if duration <= limit else FAIL,
+                f"{duration:,.1f}s of {limit:,.1f}s"))
+    else:
+        result.checks.append(Check("duration", SKIP, "no ceiling in the case"))
+
     if "attention" in expect:
         flagged = s["attention"]
         ok = bool(flagged) if expect["attention"] == "any" else not flagged
@@ -264,6 +296,7 @@ def score_case(case: EvalCase, run_dir: str | None = None) -> CaseResult:
         "duration_seconds": s["duration_seconds"],
         "integrity": f"journal {journal} / ledger {ledger}",
         "attention": len(s["attention"]),
+        "budget_status": budget.get("status"),
     }
     return result
 
@@ -302,3 +335,107 @@ def delta(frozen: CaseResult, candidate: CaseResult) -> dict:
         out[key] = {"before": before, "after": after,
                     "change": (None if before is None or after is None else after - before)}
     return out
+
+
+@dataclass
+class AttemptSet:
+    """The same case, run `k` times.
+
+    One attempt is a sample; the number a harness change deserves is a
+    distribution. `pass@1` here is the mean per-attempt pass rate, `pass@k` is
+    "at least one attempt passed", and the spread of tokens and dollars is
+    reported because a mean cost with no spread hides the tail that pays the
+    bill.
+    """
+
+    case_id: str
+    attempts: list[CaseResult] = field(default_factory=list)
+
+    @property
+    def k(self) -> int:
+        return len(self.attempts)
+
+    @property
+    def passes(self) -> int:
+        return sum(1 for a in self.attempts if a.passed)
+
+    @property
+    def errored(self) -> int:
+        return sum(1 for a in self.attempts if a.error)
+
+    @property
+    def pass_at_1(self) -> float:
+        return round(self.passes / self.k, 4) if self.k else 0.0
+
+    @property
+    def pass_at_k(self) -> bool:
+        return self.passes > 0
+
+    def spread(self) -> dict:
+        """min / max / mean over attempts — reported, never scored."""
+        out: dict = {}
+        for key in ("tokens", "cost_usd", "fix_rounds", "duration_seconds"):
+            values = [a.metrics.get(key) for a in self.attempts]
+            numbers = [v for v in values if isinstance(v, (int, float))]
+            if not numbers:
+                out[key] = None
+                continue
+            mean = sum(numbers) / len(numbers)
+            variance = sum((v - mean) ** 2 for v in numbers) / len(numbers)
+            out[key] = {"min": min(numbers), "max": max(numbers),
+                        "mean": round(mean, 6), "stddev": round(variance ** 0.5, 6)}
+        return out
+
+    def as_dict(self) -> dict:
+        return {
+            "case": self.case_id,
+            "k": self.k,
+            "passes": self.passes,
+            "errored": self.errored,
+            "pass_at_1": self.pass_at_1,
+            "pass_at_k": self.pass_at_k,
+            "spread": self.spread(),
+            "attempts": [a.as_dict() for a in self.attempts],
+        }
+
+
+def strict(result: CaseResult) -> CaseResult:
+    """A copy of `result` where every unanswered check is a failure.
+
+    A copy, not a mutation: the same result object is printed twice (lenient and
+    strict), and flipping a shared `Check` would make the first rendering lie.
+    """
+    checks = [Check(c.name, c.status, c.detail) for c in result.checks]
+    for check in checks:
+        if check.status == SKIP:
+            check.status = FAIL
+            check.detail += " (strict: an unanswered check is a failure)"
+    return CaseResult(case_id=result.case_id, run_id=result.run_id, checks=checks,
+                      metrics=dict(result.metrics), error=result.error)
+
+
+def aggregate_attempts(sets: list[AttemptSet], strict_skips: bool = False) -> dict:
+    """Totals over attempts: case-weighted pass@1, `pass@k`, and spend."""
+    if strict_skips:
+        for group in sets:
+            group.attempts = [strict(attempt) for attempt in group.attempts]
+    cases = len(sets)
+    attempts = sum(s.k for s in sets)
+    passes = sum(s.passes for s in sets)
+    solved = sum(1 for s in sets if s.pass_at_k)
+    tokens = sum((a.metrics.get("tokens") or 0) for s in sets for a in s.attempts)
+    cost = sum((a.metrics.get("cost_usd") or 0.0) for s in sets for a in s.attempts)
+    estimated = sum((a.metrics.get("cost_usd_estimated") or 0.0) for s in sets for a in s.attempts)
+    return {
+        "cases": cases,
+        "attempts": attempts,
+        "passes": passes,
+        "pass_at_1": round(passes / attempts, 4) if attempts else 0.0,
+        "solved": solved,
+        "pass_at_k": round(solved / cases, 4) if cases else 0.0,
+        "failed": sorted(s.case_id for s in sets if not s.pass_at_k),
+        "cost_usd": round(cost, 6),
+        "cost_usd_estimated": round(estimated, 6),
+        "tokens": tokens,
+        "cost_per_solved_case_usd": round(cost / solved, 6) if solved else None,
+    }

@@ -1,0 +1,93 @@
+{
+  "agent": {
+    "model": "simulated",
+    "version": "stub"
+  },
+  "base_sha": "sha-main-0",
+  "branch": "agent/issue-7-digest-blockers-first-ordering",
+  "budget": {
+    "charges": [
+      {
+        "cost_source": "reported",
+        "cost_usd": 0.018,
+        "stage": "wisdom",
+        "tokens": 1540
+      },
+      {
+        "cost_source": "reported",
+        "cost_usd": 0.018,
+        "stage": "build",
+        "tokens": 1540
+      },
+      {
+        "cost_source": "reported",
+        "cost_usd": 0.018,
+        "stage": "fix_round_1",
+        "tokens": 1540
+      }
+    ],
+    "cost_usd": 0.054,
+    "cost_usd_estimated": 0.0,
+    "fraction": null,
+    "limit_tokens": null,
+    "spent_tokens": 4620,
+    "status": "ok"
+  },
+  "changed_files": [
+    "pulse/digest.py",
+    "tests/test_digest.py"
+  ],
+  "controls": {
+    "authz_file": null,
+    "policy_backend": "json",
+    "policy_dir": null,
+    "profile": null,
+    "require_operator_token": false,
+    "scan_allowlist": "factory/scan-allowlist.json",
+    "team": "solo",
+    "token_budget": null
+  },
+  "dispositions": {
+    "1": {
+      "disposition": "fixed",
+      "has_suggested_code": false,
+      "round": 1,
+      "severity": "Medium",
+      "title": "digest ignores empty-input note",
+      "type": "Bug"
+    }
+  },
+  "head_sha": "sha-2",
+  "outcome": "agent-done",
+  "pr": 100,
+  "prompts": {
+    "build": "42a7273815e990d4",
+    "fix_round_1": "b013600312256fc7",
+    "wisdom": "1932ad4e4ce12651"
+  },
+  "run_id": "run-issue-7-20261202-191916",
+  "stages": {
+    "build": "2026-12-02T19:19:16+00:00",
+    "checks": "2026-12-02T19:19:16+00:00",
+    "ci": "2026-12-02T19:19:16+00:00",
+    "claim": "2026-12-02T19:19:16+00:00",
+    "finish": "2026-12-02T19:19:16+00:00",
+    "fix_round_1": "2026-12-02T19:19:16+00:00",
+    "investigate": "2026-12-02T19:19:16+00:00",
+    "pr": "2026-12-02T19:19:16+00:00",
+    "provenance": "2026-12-02T19:19:16+00:00",
+    "review": "2026-12-02T19:19:16+00:00",
+    "scan": "2026-12-02T19:19:16+00:00",
+    "sealed": "2026-12-02T19:19:16+00:00",
+    "telemetry": "2026-12-02T19:19:16+00:00"
+  },
+  "started_at": "2026-12-02T19:19:16+00:00",
+  "telemetry": {
+    "cost_usd": 0.018,
+    "duration_sec": 42.0,
+    "input_tokens": 1200,
+    "model": "simulated",
+    "output_tokens": 340
+  },
+  "ticket": 7
+}

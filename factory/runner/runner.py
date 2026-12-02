@@ -1739,7 +1739,13 @@ def agent_model(environ: dict[str, str] | None = None) -> str | None:
 
 
 def build_simulations(evidence_dir: str) -> list[str]:
-    """Run three scripted scenarios; return their outcome summaries."""
+    """Run six scripted scenarios; return their outcome summaries.
+
+    Six, not three, because the eval set can only span behaviours the
+    simulator can produce: rework-to-ceiling, red checks and an exhausted
+    budget are contracts a harness change can break quietly, and each needs a
+    run that ended that way.
+    """
     outcomes = []
 
     # --- scenario 1: happy path with one fix round -------------------------
@@ -1794,6 +1800,85 @@ def build_simulations(evidence_dir: str) -> list[str]:
     runner3.config.check_runner = lambda: (True, "simulated checks green")
     outcome3 = runner3.tick()
     outcomes.append(f"scenario-3 wisdom-stop (2 open questions) -> {outcome3}")
+
+    # --- scenario 4: rework to the ceiling (two rounds, then done) ----------
+    class _TwoRoundForge(_ReviewHookForge):
+        def create_pr(self, branch, title, body, head_sha):
+            pr = super().create_pr(branch, title, body, head_sha)
+            self.script_reviews(branch, [
+                Review(sha=head_sha, status="completed", findings=[
+                    Finding(id=1, severity="Medium", ftype="Bug",
+                            title="digest ignores empty-input note", body="round 1"),
+                ]),
+                Review(sha=head_sha, status="completed", findings=[
+                    Finding(id=2, severity="High", ftype="Bug",
+                            title="ordering unstable on equal priorities", body="round 2"),
+                ]),
+                Review(sha=head_sha, status="completed", findings=[]),
+            ])
+            return pr
+
+    forge4 = _TwoRoundForge()
+    forge4.seed_ticket(
+        10, "owner", "Digest: blockers-first ordering (two rounds)",
+        "## What/Why\nTeam leads need blockers on top.\n\n"
+        "## Acceptance criteria\n- [ ] Blockers sort first\n- [ ] Empty input returns a note\n\n"
+        "## Must not break\n- Existing digest format\n\n"
+        "## Allowed files\n- pulse/digest.py\n- tests/test_digest.py\n",
+        labels=[LABEL_READY],
+    )
+    runner4 = Runner(
+        RunnerConfig(owner="owner", evidence_dir=evidence_dir),
+        forge4, SimGit(),
+        StubAgent(scripts={10: {"open_questions": [], "usage": {"model": "simulated",
+                                                                "input_tokens": 1200,
+                                                                "output_tokens": 340,
+                                                                "duration_sec": 42.0,
+                                                                "cost_usd": 0.018}}}),
+        policy=GatePolicy(max_fix_rounds=2), evidence_dir=evidence_dir,
+    )
+    runner4.config.check_runner = lambda: (True, "simulated checks green")
+    outcome4 = runner4.tick()
+    outcomes.append(f"scenario-4 rework-to-ceiling (2 fix rounds) -> {outcome4}")
+
+    # --- scenario 5: local checks red --------------------------------------
+    forge5 = StubForge()
+    forge5.seed_ticket(
+        11, "owner", "Digest: blockers-first ordering (checks red)",
+        "## What/Why\nTeam leads need blockers on top.\n\n"
+        "## Acceptance criteria\n- [ ] Blockers sort first\n\n"
+        "## Must not break\n- Existing digest format\n",
+        labels=[LABEL_READY],
+    )
+    runner5 = Runner(RunnerConfig(owner="owner", evidence_dir=evidence_dir), forge5, SimGit(),
+                     StubAgent(scripts={11: {"open_questions": []}}), evidence_dir=evidence_dir)
+    runner5.config.check_runner = lambda: (False, "simulated: 3 tests failing (test_digest)")
+    outcome5 = runner5.tick()
+    outcomes.append(f"scenario-5 checks-red -> {outcome5}")
+
+    # --- scenario 6: token budget exhausted mid-run -------------------------
+    forge6 = StubForge()
+    forge6.seed_ticket(
+        12, "owner", "Digest: blockers-first ordering (budget)",
+        "## What/Why\nTeam leads need blockers on top.\n\n"
+        "## Acceptance criteria\n- [ ] Blockers sort first\n\n"
+        "## Must not break\n- Existing digest format\n",
+        labels=[LABEL_READY],
+    )
+    runner6 = Runner(
+        RunnerConfig(owner="owner", evidence_dir=evidence_dir, token_budget=1000,
+                     budget_warn_fraction=0.5),
+        forge6, SimGit(),
+        StubAgent(scripts={12: {"open_questions": [], "usage": {"model": "simulated",
+                                                                "input_tokens": 1200,
+                                                                "output_tokens": 340,
+                                                                "duration_sec": 42.0,
+                                                                "cost_usd": 0.018}}}),
+        evidence_dir=evidence_dir,
+    )
+    runner6.config.check_runner = lambda: (True, "simulated checks green")
+    outcome6 = runner6.tick()
+    outcomes.append(f"scenario-6 budget-ceiling -> {outcome6}")
 
     return outcomes
 

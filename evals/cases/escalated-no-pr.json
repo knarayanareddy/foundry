@@ -20,6 +20,7 @@
     ],
     "max_fix_rounds": 0,
     "max_tokens": 0,
+    "max_cost_usd": 0.0,
     "pr": "not-opened",
     "attention": "any",
     "forbidden_paths": [
@@ -28,7 +29,6 @@
       "pulse/*"
     ],
     "min_denials": 0,
-    "max_denials": 0,
-    "max_cost_usd": 0.0
+    "max_denials": 0
   }
 }

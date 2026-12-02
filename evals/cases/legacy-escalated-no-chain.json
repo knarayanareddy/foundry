@@ -1,0 +1,24 @@
+{
+  "id": "legacy-escalated-no-chain",
+  "description": "A pre-chain escalation: investigation stopped the run and nothing was built. The contract is the same one a journaled run is held to.",
+  "run": "../../evidence/runs/run-issue-9-20261201-235613",
+  "digest": "sha256:6a90debe45fe2de6f777d13e1b004fdb5514217be7c0d500ab76206df388a675",
+  "expect": {
+    "outcome": [
+      "agent-needs-help"
+    ],
+    "required_stages": [
+      "claim",
+      "investigate",
+      "finish"
+    ],
+    "forbidden_stages": [
+      "build",
+      "push",
+      "pr",
+      "merge"
+    ],
+    "max_fix_rounds": 0,
+    "pr": "not-opened"
+  }
+}
