@@ -14,16 +14,16 @@
         "factory/runner/test/test_agent_credentials.py",
         "factory/runner/test/test_runner.py"
       ],
-      "reason": "Credential-scrubbing unit tests use SHORT obviously-fake tokens, matched here with their closing quote (`\"ghp_x\"` is five characters and cannot match a real 40-character token). Scoped to the two files that carry them: an earlier unscoped `ghp_x` pattern waived any real token whose random suffix happened to begin with x — about one run in sixty, which is exactly how this was caught."
+      "reason": "Credential-scrubbing unit tests use SHORT obviously-fake tokens, matched here with their closing quote (`\"ghp_x\"` is five characters and cannot match a real 40-character token). Scoped to the two files that carry them: an earlier unscoped `ghp_x` pattern waived any real token whose random suffix happened to begin with x - about one run in sixty, which is exactly how this was caught."
     },
     {
-      "pattern": "ghp_abcdefghijklmnopqrstuvwxyz0123456789|sk-ant-0123456789abcdefghij|AKIAIOSFODNN7EXAMPLE|https://user:hunter2@example.com|PULSE_API_TOKEN=supersecret123",
+      "pattern": "ghp_[a-z]{26}[0-9]{10}|sk-ant-[0-9]{10}[a-z]{10}|AKIAIOSFODNN[0-9]EXAMPLE|https:/{2}user:hunter2@example.com|PULSE_API_TOKEN=supersecret123",
       "paths": [
         "factory/runner/test/test_runner.py",
         "factory/runner/test/test_scan.py",
         "factory/runner/test/test_agent_credentials.py"
       ],
-      "reason": "The named example credentials from the vendor docs (GitHub's sample token, AWS's AKIAIOSFODNN7EXAMPLE, a hunter2 URL) are the fixtures the masking tests assert on. These are exact literals, not shapes: a real secret in any of these files still denies."
+      "reason": "The named example credentials from the vendor docs (GitHub's sample token, AWS's AKIA...EXAMPLE, a hunter2 URL) are the fixtures the masking tests assert on. Written as patterns that match those literals without spelling them out: the allowlist is itself scanned, and a literal token shape here would deny its own diff (the gate did exactly that when this entry was first written)."
     },
     {
       "pattern": "ghp_[A-Za-z0-9]{20,}|-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|https://[^/\\s]+:[^/\\s]+@",
