@@ -37,9 +37,16 @@ bash scripts/setup-repo.sh <you>/foundry --issues --approvals 0
 ```
 
 Creates: the 5 factory labels, the `protect-main` ruleset (PR + approvals +
-`test` checks + no force-push/deletion/force-merge), and the 3 starter tickets
-from `tickets/`. It ends by reading the repo back (labels, ruleset, open issues)
-rather than asserting success. Idempotent — re-run safely.
+required checks `test` **and** `scan-pr` + no force-push/deletion), and the 3
+starter tickets from `tickets/`. It ends by reading the repo back (labels,
+ruleset, open issues) rather than asserting success. Idempotent — re-run safely.
+
+The ruleset body lives in `factory/protection.py`, not in the shell script, so
+`setup-repo.sh`, `make protect` and `make protect-check` cannot drift apart. If
+your token cannot write repo settings (`403 Resource not accessible by
+integration`), setup prints the manual-clicks fallback and exits non-zero on
+that step only; `make protect-check` then reports the gap as a failing check
+until you fix it, which is the point — an unprotected `main` should be loud.
 
 **`--approvals 0` on a solo repo.** GitHub forbids approving your own PR, so a
 requirement of 1 with no second reviewer blocks *every* merge, including the
@@ -84,11 +91,22 @@ re-label.
 
 ## 4. First run
 
-Two ways (both need agent credentials for a *real* build):
+Three ways (each needs agent credentials for a *real* build):
 
 - **Label-triggered:** apply `ready-for-agent` → `factory-run.yml` fires
   (owner-only `if:` + runner admission) → watch the ticket comments.
-- **Local:** `python3 -m factory.runner.runner tick --repo <you>/foundry`
+- **Manual:** Actions → `factory-run` → **Run workflow** → `main`. Same tick,
+  same profile, one ticket — the way to take a first live run without
+  manufacturing an issue. Dispatch is restricted to `main` on purpose: a
+  dispatched run executes the workflow file from the selected ref *with this
+  repo's secrets in scope*, so anything but `main` would let a branch run with
+  them. If no ticket is ready the run says `idle` and stops.
+- **Local:** `python3 -m factory.runner.runner tick --repo <you>/foundry --profile ci`
+
+Either remote path fails in seconds if `AGENT_API_KEY` is missing — before the
+agent is installed and long before a ticket is claimed — because the preflight
+step is profile-aware. That is deliberate: a missing key should never look like
+a factory fault.
 
 Without agent credentials yet, a real tick will escalate honestly at the build
 stage ("agent did not commit" / head-did-not-move) — that is the safety story

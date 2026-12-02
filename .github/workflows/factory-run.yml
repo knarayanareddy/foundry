@@ -4,6 +4,19 @@ name: factory-run
 on:
   issues:
     types: [labeled]
+  # Manual run. The owner asked to be able to press the button rather than
+  # manufacture a labelled issue to test the loop, and that is the honest way to
+  # take the first live tick: one ticket, chosen by a human, watched closely.
+  #
+  # Dispatch is restricted to `main` below. A dispatched run executes the
+  # workflow file *from the selected ref* with this repo's secrets in scope, so
+  # "run my branch" would hand any branch with write access a secret-bearing
+  # run. `main` only means the file that ran is the one a PR put there.
+  # No inputs: a dispatched run is a real tick, not a pretend one. It claims the
+  # oldest ready ticket, so the way to test is to label a ticket you are willing
+  # to watch run — there is no dry-run button here, because a "dry run" that
+  # shares the tick path would be a second behaviour to keep honest.
+  workflow_dispatch:
   # G4d (plan-06): the PR-side scan step. The runner already scans its own
   # diff in-loop before pushing (R-019); this is the human-side net — every
   # PR is scanned by CI too, and a high-severity finding blocks the check.
@@ -25,9 +38,11 @@ concurrency:
 jobs:
   run-ticket:
     if: >
-      github.event_name == 'issues' &&
-      github.event.label.name == 'ready-for-agent' &&
-      github.event.issue.user.login == github.repository_owner
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/main') ||
+      (github.event_name == 'issues' &&
+       github.event.label.name == 'ready-for-agent' &&
+       github.event.issue.user.login == github.repository_owner)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -46,8 +61,9 @@ jobs:
           AGENT_KEY: ${{ secrets.AGENT_API_KEY }}
         run: |
           if [ -z "$AGENT_KEY" ]; then
-            echo "::error::AGENT_API_KEY is not set. Add it in Settings -> Secrets and"
-            echo "::error::variables -> Actions, or the agent cannot authenticate."
+            echo "::error title=AGENT_API_KEY is not set::The agent cannot authenticate."
+            echo "Add it in Settings -> Secrets and variables -> Actions, or run:"
+            echo "  gh secret set AGENT_API_KEY --repo ${{ github.repository }}"
             exit 1
           fi
 

@@ -11,3 +11,11 @@ factory/.index/
 
 # Local scratch: the Google Drive import this tree came from (never published)
 google_drive/
+
+# Generated on demand by `make status-page`, never committed. A ~155 KB page
+# re-rendered from evidence/ is a diff no reviewer can read that conflicts with
+# every other branch; regenerate it where you want to look at it, and point CI
+# at `make status-page` if a build ever needs one. (D5 in
+# deliveries/2026-12-02-upgrade-assessment.md.)
+evidence/report.html
+evidence/final/status.html

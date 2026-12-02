@@ -123,7 +123,13 @@ tick runs `--profile ci-bootstrap`, with the `ci` profile kept strict behind it.
 each) plus a 140 KB `evidence/report.html` that is re-rendered on every
 `make status-page` — the latter will conflict on every future evidence change.
 Also: `make simulate` writes `state.json.lock`-adjacent churn; the repo's own
-`.gitignore` handles the lock but not the report.
+`.gitignore` handles the lock but not the report. **Closed**: both generated
+pages (`evidence/report.html`, `evidence/final/status.html`) are untracked and
+gitignored, `make status-page` still writes them where you ask, and the run
+evidence itself stays committed (that is the durable record, not the rendering
+of it). Correction to what this paragraph first implied: the 616 KB source zip
+was never committed — `google_drive/` is gitignored and absent from `main`'s
+tree, so there was nothing to remove.
 
 **D6 — `.pr_agent.toml` configures a bot that does not run here.** It is Qodo
 PR-Agent configuration (`issues_user_guidelines.enabled = false`). This repo has
@@ -134,7 +140,11 @@ worth labelling.
 **D7 — governance §5 not updated for the new required check.** The upgrade adds a
 `scan-pr` job intended to become a required status check; §5's checklist still
 lists only `ci`. A required check that the checklist doesn't mention is how the
-two drift apart.
+two drift apart. **Closed**: §5 now names both checks, and the drift it warned
+about is caught mechanically — `factory/protection.py` holds the required-check
+list, a test cross-checks it against the job names in `.github/workflows/`
+(renaming a job fails the build rather than silently unprotecting `main`), and
+`--check` also reports a required check that nothing publishes.
 
 **D8 — the policy-equivalence gate has a tolerance.** `threshold: 70` in the G4b
 artifact against `checked: 73`: the acceptance gate would pass with up to 3
@@ -180,9 +190,13 @@ a merge:
 1. Copy the zip over the repo (it is a superset; no deletions).
 2. Fix D1 (two absolute paths) so `make ci` can go green on CI.
 3. Fix D2 (`authz roles` arity) and D3 (doc line → `--owner owner`).
-4. Decide D5: keep `evidence/report.html` out of the tree (regenerate on demand)
-   or accept the churn.
-5. Add D7's `scan-pr` to governance §5 and to the ruleset once it exists.
+4. ~~Decide D5~~ — **done**: generated pages are untracked and gitignored.
+5. ~~Add D7's `scan-pr` to governance §5~~ — **done**, and §5 is now executable:
+   `make protect` applies the ruleset (both `test` and `scan-pr` required, no
+   bypassers, no force-push, no deletion) and `make protect-check` verifies it
+   against the API. The ruleset itself is still **not applied on this repo** —
+   creating one needs repo admin, and the App token gets `403`; that is a scope
+   wall, not an open decision, and §5 says so in-line.
 6. Run `make ci` **and** `make g4-verify` locally; expect green + an honest OPEN
    board. Open the PR; CI runs the same `make lint`/`make test`/`make simulate`.
 

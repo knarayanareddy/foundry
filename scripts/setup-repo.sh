@@ -49,48 +49,37 @@ mk_label agent-needs-help B60205 "Escalated: open questions, cap reached, or sco
 mk_label agent-stuck      D93F0B "Swept: stale agent-working with no live runner lock"
 mk_label "Qodo approved"  0E8A16 "Qodo Workflows: clean review outside guarded paths (docs/factory/approval-workflow.md)"
 
-echo "==> branch ruleset (main): PR + ${APPROVALS} approval(s) + checks, no force-push/deletion"
+echo "==> branch ruleset (main): PR + ${APPROVALS} approval(s) + required checks, no force-push/deletion"
 if [ "$APPROVALS" -eq 0 ]; then
   echo "    note: --approvals 0 is solo-repo mode. GitHub forbids approving your own"
   echo "          PR, so a requirement of 1 with no second reviewer blocks every merge,"
-  echo "          including the first one. A human still merges; raise this to 1 (or add"
-  echo "          a bypass actor) once someone else can review."
+  echo "          including the first one. A human still merges; raise this to 1 once"
+  echo "          someone else can review."
 fi
-RULESETS_JSON=$(cat <<JSON
-{
-  "name": "protect-main",
-  "target": "branch",
-  "enforcement": "active",
-  "conditions": { "ref_name": { "include": ["refs/heads/main"], "exclude": [] } },
-  "rules": [
-    { "type": "deletion" },
-    { "type": "non_fast_forward" },
-    { "type": "required_linear_history" },
-    { "type": "pull_request",
-      "parameters": { "required_approving_review_count": ${APPROVALS}, "dismiss_stale_reviews": true } },
-    { "type": "required_status_checks",
-      "parameters": { "required_status_checks": [ { "context": "test" } ],
-                      "do_not_enforce_on_create": false } }
-  ]
-}
-JSON
-)
-ruleset_err=$(echo "$RULESETS_JSON" | gh api --method POST "repos/$REPO/rulesets" --input - 2>&1 >/dev/null) && {
-  echo "    ruleset 'protect-main' created"
-} || {
-  echo "    ruleset creation failed: $(printf '%s' "$ruleset_err" | head -1)"
-  case "$ruleset_err" in
+# One ruleset body, in one place: factory/protection.py. This script used to
+# carry its own copy, which is how it drifted — the inline JSON required only
+# 'test' and used a field name the API ignores (`dismiss_stale_reviews`). Now
+# setup applies the §5 body and prints what the API says afterwards, so a silent
+# partial application is not mistaken for success.
+cd "$(dirname "$0")/.."
+set +e
+ruleset_out=$(python3 -m factory.protection --apply --repo "$REPO" --approvals "$APPROVALS" 2>&1)
+ruleset_rc=$?
+set -e
+printf '%s\n' "$ruleset_out" | sed 's/^/    /'
+if [ "$ruleset_rc" -ne 0 ]; then
+  case "$ruleset_out" in
     *"Resource not accessible by integration"*|*"403"*)
       echo "    -> this token has no admin on the repo, and rulesets are an admin-only API."
-      echo "       Use a PAT with 'admin:repo' scope, or click it in the UI below." ;;
-    *"already exists"*)
-      echo "    -> a ruleset by that name already exists; review it in Settings -> Rulesets." ;;
+      echo "       Use a PAT with 'admin:repo', or apply it in the UI (below)." ;;
+    *) echo "    -> the ruleset was not applied; see the reason above." ;;
   esac
   echo "    Manual fallback: repo Settings -> Rulesets -> New branch ruleset targeting main:"
-  echo "      - Restrict deletions; Require a pull request before merging (${APPROVALS} approval(s),"
-  echo "        dismiss stale reviews); Require branches to be up to date; Require status"
-  echo "        checks to pass: 'test'; Block force pushes. See docs/factory/governance.md §5."
-}
+  echo "      - Restrict deletions; Block force pushes; Require a pull request before"
+  echo "        merging (${APPROVALS} approval(s), dismiss stale reviews); Require status"
+  echo "        checks to pass: 'test' and 'scan-pr'. See docs/factory/governance.md §5,"
+  echo "        or print the exact body with: python3 -m factory.protection --print"
+fi
 
 if [ "$CREATE_ISSUES" = "--issues" ]; then
   echo "==> tickets"

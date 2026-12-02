@@ -22,11 +22,15 @@ make ci                      # lint + test + workflow checks
 make simulate                # scripted factory runs -> evidence/runs/ artifacts
 make monitor                 # synthetic Pulse checks -> evidence/monitoring/
 make kpi                     # KPI table from evidence/runs/
-make status-page             # KPI page -> evidence/final/ + evidence report -> evidence/report.html
+make status-page             # evidence/final/status.html + evidence/report.html (untracked, on demand)
+make protect-check           # is `main` protected as governance §5 says? (exit 1 = no)
 make doctor                  # environment sanity (python, git, gh, tokens)
 make dev                     # run Pulse locally (needs PULSE_API_TOKEN)
 python3 -m factory.runner.status --port 8765   # read-only evidence server (G3b)
 ```
+
+The two HTML pages are generated, not committed: `make status-page` writes them
+where you ask for them, and a build that wants one regenerates it.
 
 Everything works offline; no API keys are required for tests or simulation.
 Real-forge operation (GitHub + an agent CLI) is wired but gated behind the

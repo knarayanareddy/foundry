@@ -30,6 +30,16 @@ for wf in .github/workflows/*.yml; do
     elif [ ! -f "deploy/profiles/$profile.json" ]; then
       echo "$wf: 'tick --profile $profile' names a profile that does not exist in deploy/profiles/"; fail=1
     fi
+    # The owner asked to be able to start a run by hand. Without a dispatch
+    # trigger the only way to start one is to manufacture a labelled issue; and
+    # a trigger the job `if:` does not allow is worse than none — the run
+    # appears in the UI and skips in silence.
+    grep -qE '^[[:space:]]+workflow_dispatch:' "$wf" || {
+      echo "$wf: runs the factory but has no 'workflow_dispatch' (cannot be triggered by hand)"; fail=1; }
+    if grep -qE '^[[:space:]]+workflow_dispatch:' "$wf"; then
+      grep -q "github.event_name == 'workflow_dispatch'" "$wf" || {
+        echo "$wf: has 'workflow_dispatch' but the job 'if:' never allows it (the run would skip)"; fail=1; }
+    fi
   fi
   if [ "$STRICT" = 1 ]; then
     grep -E 'uses: .+@v[0-9]' "$wf" | grep -v '#' && { echo "$wf: unpinned action (tag, not SHA)"; fail=1; }
