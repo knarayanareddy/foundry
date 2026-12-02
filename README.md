@@ -25,6 +25,7 @@ make kpi                     # KPI table from evidence/runs/ (incl. cost per ope
 python3 -m factory.runner.runner replay <run-id>   # offline decision trace (journal + ledger)
 make board                   # last 10 runs -> evidence/final/runs.html (untracked, on demand)
 make eval                    # frozen eval cases: pass@1 + baseline drift (gates `make ci`)
+make review                  # first-party review of the branch: findings + verdict (exit 1 = blocking)
 make status-page             # evidence/final/status.html + evidence/report.html (untracked, on demand)
 make protect-check           # is `main` protected as governance §5 says? (exit 1 = no)
 make doctor                  # environment sanity (python, git, gh, tokens)

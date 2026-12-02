@@ -1,7 +1,7 @@
 # Foundry — one command per stage of the loop
 PY ?= python3
 
-.PHONY: help dev test lint ci simulate doctor seed digest digest-stale kpi monitor status-page verify-ledger policy-equivalence shadow-audit g4-verify board eval protect protect-check clean
+.PHONY: help dev test lint ci simulate doctor seed digest digest-stale kpi monitor status-page verify-ledger policy-equivalence shadow-audit g4-verify board eval review protect protect-check clean
 
 help:
 	@echo "make dev          run Pulse locally"
@@ -15,6 +15,7 @@ help:
 	@echo "make kpi          KPI table from evidence/runs/"
 	@echo "make board        last 10 runs -> evidence/final/runs.html (exit 1 if a chain is broken)"
 	@echo "make eval         score the frozen eval cases + compare the baseline (exit 1 on fail/drift)"
+	@echo "make review       first-party review of the branch vs origin/main (exit 1 = blocking finding)"
 	@echo "make digest-stale idempotent digest (regenerates only when stale)"
 	@echo "make verify-ledger RUN=<run-id>  verify a run's audit ledger chain"
 	@echo "make status-page  KPI page -> evidence/final/ + evidence report -> evidence/report.html"
@@ -82,6 +83,15 @@ board:
 # also a failure: a changed judgement is a review event, not a green.
 eval:
 	$(PY) -m factory.evals
+
+# The review the owner can run: diff + policy + secret scan -> findings with
+# severities, locations and dispositions, plus a verdict. Deterministic, so it
+# can gate CI; offline, so it works before a bot ever sees the PR.
+# `--fail-on high` matches the CI step: a secret shape blocks, a governance or
+# size finding is reported and flagged. `python3 -m factory.review` with no flag
+# is the strict run (the gate policy: High and Medium block).
+review:
+	$(PY) -m factory.review --base origin/main --fail-on high
 
 digest-stale:
 	$(PY) -m pulse.jobs digest --if-stale
