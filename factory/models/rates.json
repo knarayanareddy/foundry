@@ -3,5 +3,5 @@
     "claude-sonnet-4-5": 0.009,
     "claude-haiku-4-5": 0.001
   },
-  "notes": "Reported USD per 1k tokens, used by budget.py to price agent-reported usage when the agent reports tokens but no cost_usd (R-014 reported-usage caveat unchanged). Unpriced models degrade to the agent-reported cost and the ledger shows it. List prices as of 2026-12; refresh when your contract changes."
+  "notes": "USD per 1k tokens, used by budget.py to price agent-reported usage when the agent reports tokens but no cost_usd (the R-014 reported-usage caveat is unchanged: this only prices what the agent admits to spending). A rate is either a flat number (blended input+output) or {\"input\": x, \"output\": y} — prefer the split form when your contract prices the two sides differently, because a blend is an approximation. Lookup is exact id first, then the longest prefix that ends on a '-' or '.' boundary, so a dated model id (claude-sonnet-4-5-20250929) prices from its family entry. Unpriced models are recorded as cost_source=unpriced and charged $0 — never guessed. List prices as of 2026-12; refresh when your contract changes."
 }

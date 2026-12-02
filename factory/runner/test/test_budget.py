@@ -92,5 +92,36 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(b.charges, [])
 
 
+class CostProvenanceTests(unittest.TestCase):
+    """Every charge says where its money came from (see models.py)."""
+
+    def test_a_reported_cost_is_marked_reported(self) -> None:
+        snap = Budget().charge({"input_tokens": 10, "cost_usd": 0.02}, "build")
+        self.assertEqual(snap.charges[-1]["cost_source"], "reported")
+        self.assertEqual(snap.cost_usd_estimated, 0.0)
+
+    def test_an_estimated_cost_is_counted_separately(self) -> None:
+        b = Budget()
+        b.charge({"input_tokens": 100, "cost_usd": 0.05, "cost_source": "estimated"}, "build")
+        snap = b.charge({"input_tokens": 100, "cost_usd": 0.01, "cost_source": "reported"},
+                        "fix_round")
+        self.assertAlmostEqual(snap.cost_usd, 0.06)
+        self.assertAlmostEqual(snap.cost_usd_estimated, 0.05)
+        self.assertEqual([c["cost_source"] for c in snap.charges],
+                         ["estimated", "reported"])
+
+    def test_a_charge_with_no_cost_is_marked_unpriced(self) -> None:
+        snap = Budget().charge({"input_tokens": 500}, "wisdom")
+        self.assertEqual(snap.charges[-1]["cost_source"], "unpriced")
+        self.assertEqual(snap.cost_usd, 0.0)
+
+    def test_snapshot_carries_the_estimate_split(self) -> None:
+        b = Budget(limit_tokens=1000)
+        b.charge({"input_tokens": 100, "cost_usd": 0.02, "cost_source": "estimated"}, "build")
+        d = b.snapshot().as_dict()
+        self.assertEqual(d["cost_usd"], 0.02)
+        self.assertEqual(d["cost_usd_estimated"], 0.02)
+
+
 if __name__ == "__main__":
     unittest.main()

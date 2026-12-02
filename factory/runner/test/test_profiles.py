@@ -7,9 +7,11 @@ run under the shipped policy + authz surfaces reaches `agent-done`).
 """
 import json
 import os
+import re
 import tempfile
 import unittest
 
+from factory.runner.models import COST_ESTIMATED, load_rates, price_usage
 from factory.runner.profiles import (
     ProfileError,
     load_profile,
@@ -83,7 +85,36 @@ class ShippedProfilesTests(unittest.TestCase):
         self.assertEqual(cfg.profile, "ci")
 
 
-class BootstrapProfileTests(unittest.TestCase):
+class RateWiringTests(unittest.TestCase):
+    """A rate table nothing loads prices nothing — the D4 failure again, for money."""
+
+    CLAUDE_PROFILES = ("ci", "ci-bootstrap", "k8s", "vm")
+
+    def test_every_live_claude_profile_carries_a_rate_table(self) -> None:
+        for name in self.CLAUDE_PROFILES:
+            with self.subTest(profile=name):
+                profile = load_profile(name)
+                self.assertEqual(profile.model_rates, "factory/models/rates.json")
+                self.assertTrue(load_rates(profile.model_rates))
+
+    def test_the_rate_table_prices_the_model_the_workflow_pins(self) -> None:
+        """`FOUNDRY_AGENT_MODEL` is a dated id; the table names the family.
+
+        If those two ever stop matching, every live charge silently becomes
+        $0 — this test is the only thing that notices.
+        """
+        wf = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__))))), ".github", "workflows",
+            "factory-run.yml")
+        with open(wf, encoding="utf-8") as fh:
+            pinned = re.search(r"FOUNDRY_AGENT_MODEL:\s*([\w.-]+)", fh.read())
+        self.assertIsNotNone(pinned, "FOUNDRY_AGENT_MODEL not found in factory-run.yml")
+        rates = load_rates(load_profile("ci-bootstrap").model_rates)
+        cost, source = price_usage({"input_tokens": 1000, "output_tokens": 1000},
+                                   rates, model=pinned.group(1))
+        self.assertEqual(source, COST_ESTIMATED, f"model {pinned.group(1)} is unpriced")
+        self.assertGreater(cost, 0)
+
     """PR B: the live path runs a profile, and the first tick must not be stuck.
 
     `ci` demands an operator token, which an ephemeral Actions runner cannot

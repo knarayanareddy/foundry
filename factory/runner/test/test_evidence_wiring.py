@@ -222,6 +222,43 @@ class BudgetWiringTests(WiringHarness):
         self.assertIn("budget", log_text)
         self.assertIn("warn", log_text)
 
+    def test_rates_turn_reported_tokens_into_a_priced_charge(self) -> None:
+        """The agent reports tokens, not money — the run still knows its cost.
+
+        Before this, a rate table could be configured and never applied, and no
+        shipped profile carried one: every live run recorded $0 and the KPI
+        page said the factory was free.
+        """
+        forge = self.clean_review_hook()
+        self.seed(forge)
+        agent = StubAgent(scripts={7: {"open_questions": [], "usage": {
+            "input_tokens": 10000, "output_tokens": 2000}}})
+        runner, _, _ = self.make_runner(
+            forge, agent=agent, model_rates={"claude-sonnet-4-5": 0.009},
+            agent_model="claude-sonnet-4-5-20250929")  # dated id, family rate
+        self.assertEqual(runner.tick(), LABEL_DONE)
+        with open(os.path.join(self.run_dir(), "state.json"), encoding="utf-8") as fh:
+            budget = json.load(fh)["budget"]
+        self.assertGreater(budget["cost_usd"], 0.0)
+        self.assertAlmostEqual(budget["cost_usd"], budget["cost_usd_estimated"])
+        self.assertTrue(all(c["cost_source"] == "estimated" for c in budget["charges"]))
+
+    def test_an_unpriced_model_is_recorded_as_unpriced_not_free(self) -> None:
+        forge = self.clean_review_hook()
+        self.seed(forge)
+        agent = StubAgent(scripts={7: {"open_questions": [], "usage": {
+            "model": "mystery-1", "input_tokens": 1000, "output_tokens": 100}}})
+        runner, _, _ = self.make_runner(forge, agent=agent,
+                                        model_rates={"claude-sonnet-4-5": 0.009})
+        self.assertEqual(runner.tick(), LABEL_DONE)
+        run_dir = self.run_dir()
+        with open(os.path.join(run_dir, "state.json"), encoding="utf-8") as fh:
+            budget = json.load(fh)["budget"]
+        self.assertEqual(budget["cost_usd"], 0.0)
+        self.assertTrue(all(c["cost_source"] == "unpriced" for c in budget["charges"]))
+        with open(os.path.join(run_dir, "run-log.md"), encoding="utf-8") as fh:
+            self.assertIn("no rate for model", fh.read())
+
     def test_profiles_style_budget_uses_the_sim_constant(self) -> None:
         forge = self.clean_review_hook()
         self.seed(forge)

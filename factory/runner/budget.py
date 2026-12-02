@@ -11,7 +11,11 @@ guard was the timeout itself. Foundry's agent boundary is per-stage (one
 - the runner takes a `checkpoint()` BEFORE each agent stage: `exceeded` stops
   the run (`agent-needs-help`, "budget exhausted"), `warn` logs and continues;
 - the final snapshot lands in `state.json` and the ledger, so "what did this
-  run cost?" is answerable from the artifact alone.
+  run cost?" is answerable from the artifact alone;
+- every charge says where its money came from: `reported` (the agent stated a
+  cost), `estimated` (a rate table priced the tokens — see `models.py`) or
+  `unpriced` (no rate for that model). A priced run is never presented as a
+  measured one, and an unpriced one is visible rather than silently free.
 
 Honest limits, named rather than papered over (R-014):
 
@@ -36,6 +40,8 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass, field
 
+from .models import COST_ESTIMATED, COST_REPORTED, COST_UNPRICED
+
 #: Statuses a checkpoint can return.
 OK = "ok"
 WARN = "warn"
@@ -55,6 +61,7 @@ class BudgetSnapshot:
     fraction: float | None = None  # spent/limit; None when unlimited
     status: str = OK
     cost_usd: float = 0.0
+    cost_usd_estimated: float = 0.0
     charges: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
@@ -64,6 +71,7 @@ class BudgetSnapshot:
             "fraction": round(self.fraction, 4) if self.fraction is not None else None,
             "status": self.status,
             "cost_usd": round(self.cost_usd, 6),
+            "cost_usd_estimated": round(self.cost_usd_estimated, 6),
             "charges": list(self.charges),
         }
 
@@ -87,6 +95,7 @@ class Budget:
         self.warn_fraction = warn_fraction
         self.spent = 0
         self.cost_usd = 0.0
+        self.cost_usd_estimated = 0.0
         self.charges: list[dict] = []
         # R-025 (plan G3a): a sweep fans several runs out at once, and every
         # run charges ITS ceiling plus the shared one — `charge` is a
@@ -115,15 +124,25 @@ class Budget:
         except (TypeError, ValueError):
             return 0.0
 
+    @staticmethod
+    def _cost_source(usage: dict | None, cost: float) -> str:
+        source = (usage or {}).get("cost_source")
+        if source in (COST_REPORTED, COST_ESTIMATED, COST_UNPRICED):
+            return str(source)
+        return COST_REPORTED if cost > 0 else COST_UNPRICED
+
     def charge(self, usage: dict | None, stage: str) -> BudgetSnapshot:
         """Record one stage's reported usage; returns the new snapshot."""
         tokens = self._usage_tokens(usage)
         cost = self._usage_cost(usage)
+        source = self._cost_source(usage, cost)
         with self._lock:
             self.spent += tokens
             self.cost_usd += cost
+            if source == COST_ESTIMATED:
+                self.cost_usd_estimated += cost
             self.charges.append({"stage": stage, "tokens": tokens,
-                                 "cost_usd": cost})
+                                 "cost_usd": cost, "cost_source": source})
             return self.snapshot()
 
     def checkpoint(self, stage: str) -> tuple[str, BudgetSnapshot]:
@@ -157,6 +176,7 @@ class Budget:
                 fraction=fraction,
                 status=self._status(),
                 cost_usd=self.cost_usd,
+                cost_usd_estimated=self.cost_usd_estimated,
                 charges=list(self.charges),
             )
 
