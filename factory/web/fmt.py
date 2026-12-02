@@ -64,6 +64,49 @@ def pips(machine: dict, evals_view: dict | None = None) -> str:
             f'{eval_pip}')
 
 
+def session(machine: dict, evals_view: dict | None = None) -> str:
+    """The session row: the eight figures that follow you from screen to screen.
+
+    Every figure is one click from the evidence behind it, and every figure comes
+    from the same reads the screen below is about to render, so the row and the
+    page cannot disagree. Static on purpose: a number that moves on its own is a
+    number nobody trusts.
+    """
+    t = machine["totals"]
+    rows = machine.get("board", {}).get("runs") or []
+    total = len(rows)
+    chained = sum(1 for r in rows if r["journal"] == "ok" and r["ledger"] == "ok")
+    broken = t.get("broken_evidence") or 0
+    # a chain that fails to verify is bad; a legacy run that never had one is a
+    # warning, and the two are never added together (see screens.broken_ledgers).
+    chain_tone = "bad" if broken else ("warn" if chained < total else "ok")
+    cells: list[tuple[str, str, str, str]] = [
+        ("runs", count(t["runs"]), "", "/runs"),
+        ("done", count(t["done"]), "ok", "/runs?tab=done"),
+        ("needs help", count(t["needs_help"]), "warn" if t["needs_help"] else "", "/runs?tab=help"),
+        ("gate pass", pct(t["gate_pass_rate"]), "", "/gates"),
+        ("chains", f"{chained}/{count(total)}", chain_tone, "/evidence"),
+        ("spend", money(t["cost_usd"]), "", "/models"),
+        ("tokens", count(t["tokens"]), "", "/models"),
+    ]
+    # The row keeps its shape when a probe fails: a missing figure is a hyphen,
+    # never a zero and never a cell that quietly disappears.
+    if evals_view and not evals_view.get("error"):
+        tot = evals_view.get("totals") or {}
+        solved, cases = tot.get("solved", 0), tot.get("cases", 0)
+        cells.append(("evals", f"{solved}/{cases}", "" if solved == cases else "bad", "/evals"))
+    else:
+        cells.append(("evals", "-", "", "/evals"))
+    links = "".join(
+        f'<a class="cell" href="{esc(href)}"><span class="k">{esc(k)}</span>'
+        f'<span class="v{" " + tone if tone else ""}">{esc(v)}</span></a>'
+        for k, v, tone, href in cells)
+    return ('<div class="ticker" role="group" aria-label="Session summary">'
+            '<span class="tag"><em></em>evidence session</span>'
+            + links
+            + '<span class="note">read from evidence on this request</span></div>')
+
+
 def build_stamp(root: str) -> str:
     head_path = os.path.join(root, ".git", "HEAD")
     try:

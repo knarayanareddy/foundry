@@ -127,6 +127,60 @@ class StructureTests(unittest.TestCase):
         self.assertIn("data-rail-toggle", html)
         self.assertIn('role="dialog"', html)   # the drawer's own escape hatch
 
+    def test_the_session_row_sits_between_the_bar_and_the_page(self) -> None:
+        """The row is shell, not screen: it has to land inside the canvas, after
+        the utility bar and before the page, on every screen the shell draws."""
+        row = '<div class="ticker" role="group" aria-label="Session summary"></div>'
+        page = components.page("runs", "<p>x</p>", session=row)
+        self.assertLess(page.index('class="topbar"'), page.index('class="ticker"'))
+        self.assertLess(page.index('class="ticker"'), page.index('<main class="content"'))
+        self.assertEqual(page.count('class="ticker"'), 1)
+
+    def test_the_shell_renders_without_a_session_row(self) -> None:
+        """A caller that does not pass one gets no empty box: the row is optional
+        in the function signature and absent from the markup."""
+        page = components.page("runs", "<p>x</p>")
+        self.assertNotIn('class="ticker"', page)
+
+    def test_a_long_table_pins_its_head_and_can_mark_rows(self) -> None:
+        body = components.table(
+            [("run", "")],
+            [components.row(components.main_cell("r-1", href="/runs/r-1"), key="r-1")],
+            scroll=True, select="runs")
+        self.assertIn('class="table-wrap scroll"', body)
+        self.assertIn('data-select="runs"', body)
+        self.assertIn('data-row="r-1"', body)
+        css = open(os.path.join(os.path.dirname(__file__), "..", "web", "assets",
+                                "app.css"), encoding="utf-8").read()
+        self.assertIn(".table-wrap.scroll thead th { position: sticky", css)
+        self.assertIn('tbody tr[data-selected="true"] td', css)
+
+    def test_the_row_mark_is_a_data_attribute_not_an_aria_state(self) -> None:
+        """A marked row is a bookmark for the eye. Announcing it as a selection
+        would tell a screen reader the table is something it is not."""
+        runs = screens.runs(ROOT, "", "all")
+        self.assertIn('data-select="runs"', runs)
+        self.assertNotIn('aria-selected', runs)
+
+    def test_a_chain_that_never_existed_is_a_warning_not_a_failure(self) -> None:
+        """Six legacy runs with no chain and one broken ledger are different
+        facts. The row colours them differently rather than adding them up."""
+        from factory.web import fmt as webfmt
+
+        def machine(broken: int, missing: int) -> dict:
+            ok = {"journal": "ok", "ledger": "ok"}
+            return {"totals": {"runs": 10, "done": 4, "needs_help": 3, "gate_pass_rate": 0.5,
+                               "cost_usd": 0.5, "tokens": 100, "broken_evidence": broken},
+                    "board": {"runs": [ok] * (10 - missing) +
+                              [{"journal": "absent", "ledger": "absent"}] * missing}}
+
+        clean = webfmt.session(machine(0, 0), None)
+        missing = webfmt.session(machine(0, 6), None)
+        broken = webfmt.session(machine(1, 6), None)
+        self.assertIn('<span class="v ok">10/10</span>', clean)
+        self.assertIn('<span class="v warn">4/10</span>', missing)
+        self.assertIn('<span class="v bad">4/10</span>', broken)
+
     def test_a_rule_page_is_reachable_in_lower_case(self) -> None:
         """The router lowercases the path, so /library/R-005 and /library/r-005
         have to resolve to the same document."""
@@ -524,6 +578,32 @@ class ServerTests(unittest.TestCase):
                                {"file": "paths.json", "text": "{"},
                                {"X-Foundry-Ui": "1"})
         self.assertEqual(code, 400)
+
+    def test_the_session_row_is_the_same_on_every_screen(self) -> None:
+        """Eight figures read once per request and shared by the pips and the row:
+        two screens must not disagree about the same repository."""
+        rows = {}
+        for path in ("/deck", "/runs", "/models", "/evidence", "/style"):
+            code, _, body = self.call(path)
+            self.assertEqual(code, 200, path)
+            start = body.index('class="ticker"')
+            rows[path] = body[start:body.index('<main class="content"', start)]
+        self.assertEqual(len(set(rows.values())), 1, "screens disagree about the session")
+        row_html = next(iter(rows.values()))
+        self.assertEqual(row_html.count('class="cell"'), 8)
+        self.assertIn('href="/evidence"', row_html)
+        self.assertIn('href="/runs?tab=help"', row_html)
+        self.assertIn("read from evidence on this request", row_html)
+
+    def test_a_failing_probe_withholds_the_figures(self) -> None:
+        """Better an explicit refusal than a zero we did not measure."""
+        from unittest import mock
+        with mock.patch.object(data, "machine", side_effect=RuntimeError("secret")):
+            pips, row = app.FoundryApp(ROOT).chrome()
+        self.assertIn("probes failing", pips)
+        self.assertIn("figures withheld", row)
+        self.assertNotIn("secret", row)
+        self.assertEqual(row.count('class="cell"'), 0)
 
     def test_writes_other_than_post_are_405(self) -> None:
         for method in ("PUT", "DELETE", "PATCH"):

@@ -76,6 +76,18 @@ def style(root: str = ".") -> str:
         '<p class="hint">The dot carries the state in colour and the label carries it in '
         'words: one of the two is enough for anyone, and neither is a guess.</p>'), flush=False))
 
+    body.append(panel("Session row", (
+        '<p class="muted">The row under the topbar, on every screen, drawn by <code>fmt.session'
+        '</code> from the same read the pips in the topbar use, so the two can never disagree. '
+        'Eight figures, each one a link to the evidence behind it:</p>'
+        + kv([("runs · done · needs help", "the board, and the two ways a run ends badly"),
+              ("gate pass", "of the runs that reached a gate, not of all runs"),
+              ("chains", "journal and ledger both verify, out of every run on disk"),
+              ("spend · tokens", "measured, never estimated"),
+              ("evals", "solved over cases; a hyphen when the cases cannot be read")])
+        + '<p class="hint">It does not move. A figure that animates makes a reader wait for it, '
+          'and a console is read at a glance.</p>'), flush=False))
+
     body.append(panel("Table", table(
         [("run", ""), ("outcome", ""), ("tokens", "num"), ("cost", "num"), ("chain", "")],
         [row(main_cell("run-issue-12-20261202-191916", "issue 12 · budget exhausted", href="/runs"),
@@ -83,8 +95,13 @@ def style(root: str = ".") -> str:
          row(main_cell("run-issue-7-20261201-231025", "issue 7 · done, legacy", href="/runs"),
              raw(tag("done", "ok")), num("-"), num("-"), raw(tag("none", "plain"))),
          row(main_cell("run-issue-9-20261201-235613", "issue 9 · escalated", href="/runs"),
-             raw(tag("needs help", "warn")), num("6,160"), num("$0.0720"), raw(tag("ok", "ok")))]),
-        flush=True, foot="A missing value is a hyphen, never a dash and never a blank cell."))
+             raw(tag("needs help", "warn")), num("6,160"), num("$0.0720"), raw(tag("ok", "ok")))])
+        .replace("<tbody><tr>", '<tbody><tr data-selected="true">', 1),
+        flush=True,
+        foot="A missing value is a hyphen, never a dash and never a blank cell. The tinted row "
+             "is the bookmark: the row you last opened, still marked when you come back from it. "
+             "Long tables pass scroll=True, which gives the wrapper its own scrollport so the "
+             "column heads can pin while the rows move under them."))
 
     body.append(panel("Empty state", empty("no evidence in this directory yet",
                                            hint="press Simulate"), flush=False,
@@ -160,6 +177,10 @@ def style(root: str = ".") -> str:
         'separated by a 1px line; shadow is only for things that float</span></div>'
         '<div class="li"><span class="k">Tabular numerals</span><span>every number is '
         'monospaced-for-digits, so columns do not shiver</span></div>'
+        '<div class="li"><span class="k">The session row never forks</span><span>the topbar '
+        'pips and the row below them come from one read of the evidence</span></div>'
+        '<div class="li"><span class="k">Heads pin, rows move</span><span>a table longer than '
+        'the screen keeps its column heads; the wrapper scrolls, not the page</span></div>'
         "</div>"), flush=False,
         foot='<a href="/library/README">Where this is written down: docs/factory/ui.md</a>'))
 

@@ -8,7 +8,8 @@
  *   2. the command palette (⌘K / Ctrl-K) over the server-rendered destinations;
  *   3. buttons that start a *named job* and stream its output into a side panel;
  *   4. the policy editor's two-step stage → diff → apply;
- *   5. pasted-diff review.
+ *   5. pasted-diff review;
+ *   6. row bookmarks — the row you last opened stays marked on the way back.
  *
  * Every write goes through a POST helper that sets the same-origin guard header.
  * Nothing here can name a command: a button carries a job name and nothing else.
@@ -373,6 +374,45 @@
       }
     });
   }
+
+  /* ── 6. row bookmarks ─────────────────────────────────────────────── */
+  /* A row is not a control: it does not do anything, so it is not focusable and
+     it carries no ARIA state. Clicking a row just says "this is where I was",
+     and the mark survives the trip to a detail page and back. Clicks on a link
+     or a button inside the row are left alone — they have their own job. */
+  const marked = (table, id) => id && table.dataset.select + ":" + id;
+  const readMarks = () => {
+    try { return JSON.parse(sessionStorage.getItem("foundry.rows") || "{}") || {}; }
+    catch { return {}; }
+  };
+  const writeMarks = (marks) => {
+    try { sessionStorage.setItem("foundry.rows", JSON.stringify(marks)); } catch { /* private mode */ }
+  };
+  $$("table[data-select]").forEach((table) => {
+    const key = table.dataset.select;
+    const rows = $$("tbody tr[data-row]", table);
+    const marks = readMarks();
+    const paint = (row, on) => {
+      if (on) row.dataset.selected = "true"; else delete row.dataset.selected;
+    };
+    const remembered = marks[key];
+    rows.forEach((row) => paint(row, row.dataset.row === remembered));
+    rows.forEach((row) => {
+      row.addEventListener("click", (event) => {
+        if (event.target.closest("a, button, input, select, textarea")) return;
+        const id = row.dataset.row;
+        const already = row.dataset.selected === "true";
+        rows.forEach((other) => paint(other, false));
+        if (already) {
+          delete marks[key];
+        } else {
+          paint(row, true);
+          marks[key] = id;
+        }
+        writeMarks(marks);
+      });
+    });
+  });
 
   /* ── a job page keeps its log live while it runs ──────────────────── */
   const jobLog = $("#job-log");

@@ -157,9 +157,16 @@ def tabs(items: list[tuple[str, str, str]], active: str) -> str:
     return f'<nav class="tabs" aria-label="Page sections">{"".join(out)}</nav>'
 
 
-def page(screen: str, content: str, *, pips: str = "", build: str = "") -> str:
-    """The shell: a collapsible rail on the left, a utility bar on top, the page
-    below. `content` starts with `head(...)`, the page header card."""
+def page(screen: str, content: str, *, pips: str = "", build: str = "",
+         session: str = "") -> str:
+    """The shell: a collapsible rail on the left, a utility bar on top, the
+    session row, the page below. `content` starts with `head(...)`, the page
+    header card.
+
+    `session` is the same row on every screen: the eight figures an operator
+    carries between pages, so moving from Runs to Models does not cost them the
+    context they just had. It is rendered by `fmt.session` from the same reads
+    the screen below it uses, so the row and the page cannot disagree."""
     return f"""<!doctype html>
 <html lang="en" data-theme="dark" data-density="comfortable">
 <head>
@@ -197,6 +204,7 @@ def page(screen: str, content: str, *, pips: str = "", build: str = "") -> str:
       <button class="icon-btn" type="button" data-density-toggle aria-label="Switch density"
               title="Switch density">{icon("density", 14)}</button>
     </header>
+    {session}
     <main class="content">{content}</main>
   </div>
 </div>
@@ -269,17 +277,36 @@ def strip(metrics: list[str]) -> str:
     return f'<div class="strip">{"".join(metrics)}</div>'
 
 
-def table(headers: list[tuple[str, str]], rows: list[str], *, empty: str = "No rows yet") -> str:
+def table(headers: list[tuple[str, str]], rows: list[str], *, empty: str = "No rows yet",
+          scroll: bool = False, select: str = "") -> str:
+    """A dense table.
+
+    Two opt-ins, both about long tables rather than looks:
+
+    - `scroll` gives the wrapper its own vertical scrollport, which is the only
+      way `position: sticky` can pin the column heads: with a wrapper that never
+      scrolls, a sticky `th` has nothing to stick to. Use it for tables that run
+      past a screenful.
+    - `select` marks the table as one whose rows remember where you were. The
+      script keeps the mark in `sessionStorage` keyed by this name; the mark is a
+      `data-selected` attribute, not `aria-selected`, because it is a visual
+      bookmark and announces nothing a screen reader should hear twice.
+    """
     if not rows:
         return f'<div class="empty">{empty}</div>'
     head_html = "".join(f'<th class="{cls}">{esc(h)}</th>' if cls else f"<th>{esc(h)}</th>"
                         for h, cls in headers)
-    return (f'<div class="table-wrap"><table><thead><tr>{head_html}</tr></thead>'
+    klass = "table-wrap scroll" if scroll else "table-wrap"
+    attr = f' data-select="{esc(select)}"' if select else ""
+    return (f'<div class="{klass}"><table{attr}><thead><tr>{head_html}</tr></thead>'
             f"<tbody>{''.join(rows)}</tbody></table></div>")
 
 
-def row(*cells: str, cls: str = "") -> str:
-    return f'<tr class="{cls}">' + "".join(cells) + "</tr>"
+def row(*cells: str, cls: str = "", key: str = "") -> str:
+    """A table row. `key` is the row's stable identity, used only by the
+    row-selection bookmark."""
+    attrs = (f' class="{cls}"' if cls else "") + (f' data-row="{esc(key)}"' if key else "")
+    return f"<tr{attrs}>" + "".join(cells) + "</tr>"
 
 
 def cell(value: object, cls: str = "") -> str:

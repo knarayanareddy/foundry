@@ -172,10 +172,12 @@ def evidence(root: str = ".", tab: str = "chains") -> str:
     if active == "chains":
         rows = [row(main_cell(c["run_id"], f'{count(c["entries"])} entries', href=f"/runs/{c['run_id']}"),
                     raw(chain_tag("ok" if c["ok"] else ("absent" if not c["has_ledger"] else "broken"))),
-                    cell(esc("; ".join(c["problems"][:2])), "dim"))
+                    cell(esc("; ".join(c["problems"][:2])), "dim"),
+                    key=c["run_id"])
                 for c in chains]
         body.append(panel("Ledger chains", table(
-            [("run", ""), ("ledger", ""), ("problems", "")], rows, empty="no runs on disk"),
+            [("run", ""), ("ledger", ""), ("problems", "")], rows, empty="no runs on disk",
+            scroll=True, select="chains"),
             flush=True, foot=f"root: {esc(info['root'])}"))
         body.append(panel("How to verify from a shell", pre(
             "python3 -m factory.runner.ledger verify evidence/runs/<id>/ledger.jsonl\n"

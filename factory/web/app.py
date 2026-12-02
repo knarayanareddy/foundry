@@ -46,11 +46,22 @@ class FoundryApp:
         self.root = os.path.abspath(root)
 
     # -- shared chrome ---------------------------------------------------
-    def pips(self) -> str:
+    def chrome(self) -> tuple[str, str]:
+        """The pips and the session row, from one read of the evidence.
+
+        They are two views of the same numbers, so they are read once and
+        rendered once: the topbar and the row below it can never disagree. A
+        probe that raises must not take the chrome down, and it must not print a
+        zero either — a figure we could not read says so in both places.
+        """
         try:
-            return fmt.pips(data.machine(self.root), data.evals(self.root))
+            machine, evals_view = data.machine(self.root), data.evals(self.root)
+            return fmt.pips(machine, evals_view), fmt.session(machine, evals_view)
         except Exception:  # noqa: BLE001 - a broken probe must not take the chrome down
-            return '<span class="pip bad"><em></em>probes failing</span>'
+            return ('<span class="pip bad"><em></em>probes failing</span>',
+                    '<div class="ticker" role="group" aria-label="Session summary">'
+                    '<span class="tag"><em></em>evidence session</span>'
+                    '<span class="note bad">probes failing — figures withheld</span></div>')
 
     def build_stamp(self) -> str:
         return fmt.build_stamp(self.root)
@@ -215,8 +226,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _page(self, slug: str, content: str, head_only: bool = False) -> None:
         """Wrap one screen body in the shell and send it."""
-        html = components.page(slug, content, pips=self.server.app.pips(),
-                               build=self.server.app.build_stamp())
+        pips, session = self.server.app.chrome()
+        html = components.page(slug, content, pips=pips,
+                               build=self.server.app.build_stamp(), session=session)
         self._html(200, html, head_only)
 
     def _404(self, slug: str, what: str, href: str, label: str,
@@ -224,8 +236,9 @@ class Handler(BaseHTTPRequestHandler):
         body = components.head("Not found", what,
                                action=components.a(href, f"← {label}"),
                                crumb="404")
-        html = components.page(slug, body, pips=self.server.app.pips(),
-                               build=self.server.app.build_stamp())
+        pips, session = self.server.app.chrome()
+        html = components.page(slug, body, pips=pips,
+                               build=self.server.app.build_stamp(), session=session)
         self._html(404, html, head_only)
 
     @staticmethod
