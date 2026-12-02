@@ -1,5 +1,8 @@
 __pycache__/
 *.pyc
+# `npm i --no-save jsdom` is how scripts/softnav.mjs is run; the console itself
+# has no Node dependency and never builds anything.
+node_modules/
 .venv/
 *.db
 *.sqlite3
