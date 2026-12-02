@@ -78,7 +78,7 @@ class FoundryApp:
             return fmt.pips(machine, evals_view), fmt.session(machine, evals_view)
         except Exception:  # noqa: BLE001 - a broken probe must not take the chrome down
             return ('<span class="pip bad"><em></em>probes failing</span>',
-                    '<div class="ticker" role="group" aria-label="Session summary">'
+                    '<div class="ticker" id="session" role="group" aria-label="Session summary">'
                     '<span class="tag"><em></em>evidence session</span>'
                     '<span class="note bad">probes failing — figures withheld</span></div>')
 

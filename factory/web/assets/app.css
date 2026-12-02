@@ -494,6 +494,11 @@ code, kbd, samp { font-family: var(--mono); }
 }
 .ticker .note.bad { color: var(--warn); }
 
+/* While a soft navigation is in flight the page body dims instead of blanking:
+   the old screen stays readable until the new one is ready to replace it. */
+html[data-loading="1"] main.content { opacity: .55; }
+main.content { transition: opacity var(--dur-fast) var(--ease); }
+
 .content {
   flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 1600px;
   padding: var(--content-pad);

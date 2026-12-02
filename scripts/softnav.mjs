@@ -1,0 +1,164 @@
+/* The client's own end-to-end check: soft navigation, in a real DOM.
+ *
+ * `make e2e` drives the server over HTTP, which cannot see a click. This does.
+ * jsdom loads the document this console actually serves, runs the app.js it
+ * actually serves, and clicks the rail link while a stubbed fetch returns the
+ * page this console actually serves for that URL. Then it asserts what a person
+ * would see: a new page body, a new title, the rail mark moved, the address
+ * moved, nothing reloaded.
+ *
+ * Deliberately not part of `make ci`: the build stays dependency-free, and this
+ * needs jsdom. Run it when the client changes:
+ *
+ *     npm i --no-save jsdom
+ *     node scripts/softnav.mjs http://127.0.0.1:8765
+ */
+let JSDOM, VirtualConsole;
+try {
+  ({ JSDOM, VirtualConsole } = await import("jsdom"));
+} catch {
+  console.log("jsdom is not installed — `npm i --no-save jsdom` to run this check");
+  process.exit(0);
+}
+
+const BASE = (process.argv[2] || "http://127.0.0.1:8765").replace(/\/$/, "");
+const FROM = "/deck";
+const TO = "/runs";
+
+const get = async (path) => {
+  const res = await fetch(BASE + path);
+  if (!res.ok) throw new Error(`${path} -> HTTP ${res.status}`);
+  return res.text();
+};
+
+const DECK = await get(FROM);
+const RUNS = await get(TO);
+const APP = await get("/assets/app.js");
+
+const results = [];
+const check = (ok, what, detail = "") => {
+  results.push({ ok, what, detail });
+  console.log(`${ok ? "ok  " : "FAIL"}  ${what}${detail ? " :: " + detail : ""}`);
+};
+
+const boot = (fetchImpl) => {
+  const errors = [];
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.on("jsdomError", (e) => errors.push(e.message));
+  virtualConsole.on("error", (m) => errors.push(String(m)));
+  const dom = new JSDOM(DECK, {
+    url: BASE + FROM,
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    virtualConsole,
+  });
+  const { window } = dom;
+  window.matchMedia = window.matchMedia
+    || (() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  window.fetch = fetchImpl;
+  window.eval(APP);
+  return { window, errors };
+};
+
+const stub = (calls, body) => async (url) => {
+  calls.push({ url: String(url), soft: true });
+  if (String(url).includes(TO)) return { ok: true, status: 200, text: async () => body };
+  return { ok: false, status: 404, text: async () => "" };
+};
+
+const click = (window, el) =>
+  el.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0, cancelable: true }));
+
+/* ── 1. the happy path: a rail click swaps the body ─────────────────────── */
+{
+  const calls = [];
+  const { window, errors } = boot(stub(calls, RUNS));
+  const before = window.document.querySelector("main.content").innerHTML;
+  const link = window.document.querySelector(`.nav a[href="${TO}"]`);
+  check(!!link, "the rail has the destination");
+  click(window, link);
+  await new Promise((r) => setTimeout(r, 150));
+
+  const main = window.document.querySelector("main.content");
+  check(main.innerHTML !== before, "the page body was replaced");
+  check(main.innerHTML.includes('data-select="runs"'), "the new body is the runs screen");
+  check(window.document.title.startsWith("Runs"), "the title followed", window.document.title);
+  check(window.document.body.dataset.screen === "runs", "body[data-screen] followed");
+  check(window.document.body.dataset.group === "observe", "body[data-group] followed");
+  const marked = window.document.querySelectorAll('.nav a[aria-current="page"]');
+  check(marked.length === 1 && marked[0].getAttribute("href") === TO,
+    "the rail marks the new destination", `${marked.length} marked`);
+  check(window.location.pathname === TO, "the address bar moved", window.location.pathname);
+  check(!!window.document.querySelector("#session"), "the session row is still in place");
+  check(!!window.document.querySelector("#job-panel") === false, "no panel was opened");
+  check(errors.length === 0, "no script errors", errors.join("; "));
+  check(window.document.documentElement.dataset.loading === undefined, "the loading state cleared");
+
+  /* the page-scoped hooks must have re-run: a row click marks the row */
+  const row = window.document.querySelector('table[data-select="runs"] tbody tr[data-row]');
+  check(!!row, "the swapped-in table is there");
+  row.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+  check(row.dataset.selected === "true", "row bookmarks were re-bound after the swap");
+}
+
+/* ── 2. a warmed destination is not fetched twice ───────────────────────── */
+{
+  const calls = [];
+  const { window } = boot(stub(calls, RUNS));
+  const link = window.document.querySelector(`.nav a[href="${TO}"]`);
+  link.dispatchEvent(new window.MouseEvent("pointerover", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  const afterHover = calls.filter((c) => c.url.includes(TO)).length;
+  click(window, link);
+  await new Promise((r) => setTimeout(r, 150));
+  const afterClick = calls.filter((c) => c.url.includes(TO)).length;
+  check(afterHover === 1, "hovering a destination reads it once", `${afterHover} reads`);
+  check(afterClick === 1, "clicking a warmed destination reads nothing", `${afterClick} reads`);
+  check(window.document.querySelector("main.content").innerHTML.includes('data-select="runs"'),
+    "the warmed document was applied");
+}
+
+/* ── 3. a filter form goes through the same path ────────────────────────── */
+{
+  const calls = [];
+  const { window } = boot(stub(calls, RUNS));
+  click(window, window.document.querySelector(`.nav a[href="${TO}"]`));
+  await new Promise((r) => setTimeout(r, 150));
+  const form = window.document.querySelector('form[action="/runs"]');
+  check(!!form, "the runs screen has its filter form");
+  if (form) {
+    form.querySelector('input[name="q"]').value = "issue 9";
+    form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+    check(calls.some((c) => c.url.includes("q=issue")), "a filter is a soft navigation",
+      calls.map((c) => c.url).join(" "));
+    check(window.location.search.includes("q=issue"), "the filter reached the address bar",
+      window.location.search);
+  }
+}
+
+/* ── 4. the fallback: a failed read becomes a real navigation ───────────── */
+{
+  const { window, errors } = boot(async () => ({ ok: false, status: 500, text: async () => "" }));
+  const link = window.document.querySelector(`.nav a[href="${TO}"]`);
+  click(window, link);
+  await new Promise((r) => setTimeout(r, 150));
+  check(errors.some((e) => /Not implemented: navigation/i.test(e)),
+    "a failed read falls back to a real navigation", errors.join("; "));
+  check(!window.document.querySelector("main.content").innerHTML.includes('data-select="runs"'),
+    "the page was not half-swapped");
+}
+
+/* ── 5. a modified click is left to the browser ─────────────────────────── */
+{
+  const calls = [];
+  const { window } = boot(stub(calls, RUNS));
+  const link = window.document.querySelector(`.nav a[href="${TO}"]`);
+  link.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0, cancelable: true, metaKey: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  check(calls.length === 0, "cmd-click is not intercepted", `${calls.length} reads`);
+}
+
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length - failed}/${results.length} checks passed`);
+process.exit(failed ? 1 : 0);

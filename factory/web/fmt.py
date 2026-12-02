@@ -101,7 +101,7 @@ def session(machine: dict, evals_view: dict | None = None) -> str:
         f'<a class="cell" href="{esc(href)}"><span class="k">{esc(k)}</span>'
         f'<span class="v{" " + tone if tone else ""}">{esc(v)}</span></a>'
         for k, v, tone, href in cells)
-    return ('<div class="ticker" role="group" aria-label="Session summary">'
+    return ('<div class="ticker" id="session" role="group" aria-label="Session summary">'
             '<span class="tag"><em></em>evidence session</span>'
             + links
             + '<span class="note">read from evidence on this request</span></div>')
