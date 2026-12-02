@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import html
 
+from . import registry
+
 # ── icons ──────────────────────────────────────────────────────────────
 # 16px stroke icons, drawn here so the app ships no icon dependency.
 _PATHS = {
@@ -43,49 +45,26 @@ _PATHS = {
     "logout": "M9 4H5v16h4M15 8l4 4-4 4M9 12h10",
     "menu": "M4 7h16M4 12h16M4 17h16",
     "chevrons": "M14 7l-5 5 5 5",
+    "map": "M9 4L3 7v13l6-3 6 3 6-3V4l-6 3-6-3zM9 4v13M15 7v13",
 }
 
-#: The rail. Order follows the five products' convention: what is happening,
-#: what governs it, what operates it, what proves it, then setup.
-NAV: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
-    ("Observe", (
-        ("deck", "Overview", "deck"),
-        ("runs", "Runs", "runs"),
-        ("tickets", "Tickets", "tickets"),
-    )),
-    ("Govern", (
-        ("gates", "Quality gate", "gate"),
-        ("policy", "Policy", "policy"),
-        ("access", "Access", "access"),
-    )),
-    ("Operate", (
-        ("models", "Models & cost", "models"),
-        ("library", "Rules & playbooks", "library"),
-        ("monitor", "Monitoring", "monitor"),
-    )),
-    ("Prove", (
-        ("evals", "Evals", "evals"),
-        ("review", "Review", "review"),
-        ("evidence", "Evidence", "evidence"),
-        ("security", "Security", "security"),
-    )),
-    ("Configure", (
-        ("setup", "Setup", "setup"),
-        ("jobs", "Job log", "jobs"),
-        ("style", "Design system", "swatch"),
-    )),
+#: The rail. Order, labels, icons and grouping come from `registry`, so the
+#: nav, the palette, the page title and the breadcrumb cannot drift apart. One
+#: group per verb; every group ships open (a first-time visitor must be able to
+#: read every destination without guessing what hides it).
+NAV: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = tuple(
+    (verb, tuple((d.slug, d.label, d.icon) for d in registry.DESTINATIONS
+                 if d.group == verb))
+    for verb in registry.GROUPS
 )
 
-_TITLES = {slug: label for _, group in NAV for slug, label, _icon in group}
+_TITLES = {d.slug: d.label for d in registry.DESTINATIONS}
 
 #: Where each screen sits in the rail's taxonomy, so a page's breadcrumb agrees
 #: with the nav item that is lit up. Detail pages pass their own trail.
 #: plain text, escaped once by head(). Pre-escaping here used to double-escape
 #: every "&" in a title ("Models &amp;amp; cost").
-_CRUMBS = {label: f"{group} / {label}"
-           for group, items in NAV for _slug, label, _icon in items}
-_CRUMBS["Deck"] = "Observe / Overview"
-
+_CRUMBS = {d.label: f"{d.group} / {d.label}" for d in registry.DESTINATIONS}
 
 #: The canvas colour, painted by the first bytes of the document, before
 #: `app.css` has been fetched. It duplicates `--bg` on purpose: the whole point is
@@ -122,16 +101,13 @@ def icon(name: str, size: int = 16) -> str:
 
 
 def label_of(slug: str) -> str:
-    return _TITLES.get(slug, slug.title())
-
-
-_GROUP_OF = {slug: group.lower() for group, items in NAV for slug, _l, _i in items}
+    return _TITLES.get(slug) or registry.label(slug)
 
 
 def group_of(screen: str) -> str:
     """The verb this screen sits under. It drives one attribute on <body>, and
     every accent on the page follows it."""
-    return _GROUP_OF.get(screen, "observe")
+    return registry.group(screen)
 
 
 def nav(screen: str, counts: dict[str, str] | None = None) -> str:

@@ -1,11 +1,13 @@
-/* The client's own end-to-end check: soft navigation, in a real DOM.
+/* The client's own end-to-end check: soft navigation and the map, in a real DOM.
  *
  * `make e2e` drives the server over HTTP, which cannot see a click. This does.
  * jsdom loads the document this console actually serves, runs the app.js it
  * actually serves, and clicks the rail link while a stubbed fetch returns the
  * page this console actually serves for that URL. Then it asserts what a person
  * would see: a new page body, a new title, the rail mark moved, the address
- * moved, nothing reloaded.
+ * moved, nothing reloaded. It also clicks a node on `/map`: the dialog fills, the
+ * address follows, closing hands the address back, and a `?node=` link opens the
+ * same panel with the script and without it.
  *
  * Deliberately not part of `make ci`: the build stays dependency-free, and this
  * needs jsdom. Run it when the client changes:
@@ -41,13 +43,13 @@ const check = (ok, what, detail = "") => {
   console.log(`${ok ? "ok  " : "FAIL"}  ${what}${detail ? " :: " + detail : ""}`);
 };
 
-const boot = (fetchImpl) => {
+const boot = (fetchImpl, doc = DECK, from = FROM, withApp = true) => {
   const errors = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on("jsdomError", (e) => errors.push(e.message));
   virtualConsole.on("error", (m) => errors.push(String(m)));
-  const dom = new JSDOM(DECK, {
-    url: BASE + FROM,
+  const dom = new JSDOM(doc, {
+    url: BASE + from,
     runScripts: "outside-only",
     pretendToBeVisual: true,
     virtualConsole,
@@ -56,7 +58,7 @@ const boot = (fetchImpl) => {
   window.matchMedia = window.matchMedia
     || (() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   window.fetch = fetchImpl;
-  window.eval(APP);
+  if (withApp) window.eval(APP);
   return { window, errors };
 };
 
@@ -157,6 +159,57 @@ const click = (window, el) =>
   link.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0, cancelable: true, metaKey: true }));
   await new Promise((r) => setTimeout(r, 80));
   check(calls.length === 0, "cmd-click is not intercepted", `${calls.length} reads`);
+}
+
+/* ── 6. the map: a node is a dialog, not a page load ────────────────────── */
+const MAP = await get("/map");
+{
+  const calls = [];
+  const { window, errors } = boot(stub(calls, MAP), MAP, "/map");
+  const node = window.document.querySelector('.map a.node[data-id="review"]');
+  check(!!node, "the map draws the review node");
+  click(window, node);
+  await new Promise((r) => setTimeout(r, 60));
+  const dialog = window.document.querySelector("#map-dialog");
+  check(!!dialog && !!dialog.querySelector('[data-panel="review"]'),
+    "clicking a node filled the dialog");
+  check(!!dialog && (dialog.hasAttribute("open") || dialog.open), "the dialog is open");
+  check(window.location.search === "?node=review", "the address followed the node",
+    window.location.search);
+  check(node.classList.contains("is-current"), "the node is marked as the one you opened");
+  check(calls.length === 0, "reading a node fetched no page", `${calls.length} reads`);
+
+  /* Escape is the dialog's own business; the listener must hand the URL back */
+  dialog.dispatchEvent(new window.Event("close"));
+  await new Promise((r) => setTimeout(r, 20));
+  check(window.location.search === "", "closing the dialog clears ?node=",
+    window.location.search);
+  check(!node.classList.contains("is-current"), "closing the dialog unmarks the node");
+  check(errors.length === 0, "no script errors on the map", errors.join("; "));
+}
+
+/* ── 7. a ?node= link opens the same panel on arrival ───────────────────── */
+{
+  const linked = await get("/map?node=sealed");
+  const { window, errors } = boot(stub([], linked), linked, "/map?node=sealed");
+  const dialog = window.document.querySelector("#map-dialog");
+  check(!!dialog.querySelector('[data-panel="sealed"]'),
+    "arriving on ?node= opens that node");
+  check(window.document.querySelector("#map-detail").hidden,
+    "the no-script copy is hidden once the dialog has it");
+  check(!window.document.querySelector('[data-panel="sealed"]').hasAttribute("hidden"),
+    "the panel itself is no longer hidden");
+  check(errors.length === 0, "no script errors on a deep link", errors.join("; "));
+}
+
+/* ── 8. without a script the node is still a plain link ─────────────────── */
+{
+  const linked = await get("/map?node=sealed");
+  const { window } = boot(async () => ({ ok: true, status: 200, text: async () => linked }),
+    linked, "/map?node=sealed", false);
+  const panel = window.document.querySelector("#map-detail");
+  check(!panel.hidden, "the server rendered the node's panel under the map");
+  check(panel.textContent.includes("Sealed acceptance"), "it is the right node's panel");
 }
 
 const failed = results.filter((r) => !r.ok).length;
