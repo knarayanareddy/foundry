@@ -61,12 +61,14 @@ def _wrap(text: str, room: int = 24) -> list[str]:
     return lines[:2]
 
 
-def _link(node_id: str, kind: str = "", query: str = "") -> str:
+def _link(node_id: str, kind: str = "", query: str = "", live: bool = True) -> str:
     parts = [f"node={quote_plus(node_id)}"]
     if kind:
         parts.append(f"kind={quote_plus(kind)}")
     if query:
         parts.append(f"q={quote_plus(query)}")
+    if not live:
+        parts.append("live=0")
     return "/map?" + "&".join(parts)
 
 
@@ -78,13 +80,15 @@ def _matches(node: dict, kind: str, query: str) -> bool:
     return True
 
 
-def _segments(active: str, query: str) -> str:
+def _segments(active: str, query: str, live: bool = True) -> str:
     def href(value: str) -> str:
         parts = []
         if value:
             parts.append(f"kind={value}")
         if query:
             parts.append("q=" + quote_plus(query))
+        if not live:
+            parts.append("live=0")
         return "/map" + ("?" + "&".join(parts) if parts else "")
 
     out = []
@@ -95,8 +99,10 @@ def _segments(active: str, query: str) -> str:
     return f'<div class="seg">{"".join(out)}</div>'
 
 
-def _search(query: str, kind: str) -> str:
+def _search(query: str, kind: str, live: bool = True) -> str:
     hidden = f'<input type="hidden" name="kind" value="{esc(kind)}">' if kind else ""
+    if not live:
+        hidden += '<input type="hidden" name="live" value="0">'
     clear = ""
     if query:
         target = esc(f"/map?kind={kind}" if kind else "/map")
@@ -143,7 +149,30 @@ def _positions() -> dict[str, tuple[int, int]]:
     return pos
 
 
-def _svg(dim: set[str], selected: str, kind: str, query: str) -> str:
+def _counts(node_id: str, st: dict, live: bool) -> tuple[str, str]:
+    """The two marks a node can carry, or nothing.
+
+    `reached` is quiet and sits at the foot of the box; a stop count is amber and
+    sits at the head, where the dot that says "this step can stop a run" would
+    otherwise be — a number of runs that actually did is the stronger statement.
+    """
+    if not live or not st.get("available"):
+        return "", ""
+    reading = st["nodes"].get(node_id) or {}
+    reached = reading.get("reached")
+    stopped = reading.get("stopped") or 0
+    stat = ("" if reached is None else
+            f'<text class="nstat" x="{NODE_W - 14}" y="{NODE_H - 6}" '
+            f'text-anchor="end">{reached}</text>')
+    why = ", ".join(reading.get("why") or ()).lower()
+    stop = (f'<text class="nstop" x="{NODE_W - 14}" y="17" text-anchor="end">'
+            f'<title>{stopped} run{"s" if stopped != 1 else ""} stopped here'
+            f'{": " + esc(why) if why else ""}</title>{stopped}</text>') if stopped else ""
+    return stat, stop
+
+
+def _svg(dim: set[str], selected: str, kind: str, query: str,
+         st: dict | None = None, live: bool = True) -> str:
     cols = {c[0]: i for i, c in enumerate(mapdata.COLUMNS)}
     pos = _positions()
     band_y = pos[mapdata.BAND[0]][1]
@@ -190,11 +219,13 @@ def _svg(dim: set[str], selected: str, kind: str, query: str) -> str:
                        for i, line in enumerate(lines))
         gate = (f'<text class="ngate" x="16" y="18">{esc(node["gate"])}</text>'
                 if node["gate"] else "")
+        stat, stop = _counts(node["id"], st or {}, live)
         marker = ('<circle class="stopmark" cx="188" cy="10" r="3.5"><title>'
                   "this step can stop the run</title></circle>"
-                  if node["kind"] == "gate" else "")
+                  if node["kind"] == "gate" and not stop else "")
+        numbers = f'<g class="nums">{stat}{stop}</g>' if (stat or stop) else ""
         out.append(
-            f'<a href="{esc(_link(node["id"], kind, query))}" class="{classes}" '
+            f'<a href="{esc(_link(node["id"], kind, query, live))}" class="{classes}" '
             f'data-id="{esc(node["id"])}" data-kind="{esc(node["kind"])}" '
             f'data-search="{esc(mapdata.search_text(node))}" '
             f'aria-label="{esc(node["label"])} — '
@@ -202,20 +233,68 @@ def _svg(dim: set[str], selected: str, kind: str, query: str) -> str:
             f'<g transform="translate({x},{y})">'
             f'<rect class="box" width="{NODE_W}" height="{NODE_H}" rx="10"/>'
             f'<rect class="bar" width="3" height="{NODE_H - 16}" rx="1.5" x="0" y="8"/>'
-            f"{gate}{text}{marker}</g></a>")
+            f"{gate}{text}{marker}{numbers}</g></a>")
 
     out.append("</svg>")
     return "".join(out)
 
 
-def _panel_for(node: dict, shown: bool) -> str:
+def _detours(node_id: str) -> str:
+    """Every edge that is not the step forward, said in words on the node it
+    touches. The legend used to spell these out under the drawing; a sentence
+    belongs where the node is, not in a footnote you have to match up."""
+    lines = []
+    for start, end, edge_kind, label in mapdata.EDGES:
+        if edge_kind == "step" or node_id not in (start, end):
+            continue
+        other = mapdata.by_id()[end if node_id == start else start]["label"]
+        way = "back from" if node_id == end else "on to"
+        lines.append(f"{way} {esc(other)}: {esc(label)}")
+    return "<br>".join(lines)
+
+
+def _state_row(node_id: str, st: dict, live: bool) -> tuple[str, str] | None:
+    """What the evidence says about this node on this request — or why it says
+    nothing, which is the more useful sentence when a step is not observable."""
+    if not live:
+        return None
+    if not st.get("available"):
+        return ("Right now", "No runs on disk yet, so there is nothing to count here.")
+    reading = st["nodes"].get(node_id) or {}
+    reached = reading.get("reached")
+    if reached is None:
+        blind = (mapdata.by_id()[node_id].get("blind")
+                 or "This console does not read a count for this step.")
+        return ("Right now", esc(blind))
+    bits = [f"{count(reached)} of {count(st['runs'])} runs reached it"]
+    stopped = reading.get("stopped") or 0
+    if stopped:
+        why = ", ".join(reading.get("why") or ())
+        bits.append(f"{count(stopped)} stopped here"
+                    + (f" \u2014 {esc(why.lower())}" if why else ""))
+    elif not stopped:
+        bits.append("no run has stopped here")
+    return ("Right now", "; ".join(bits) + ".")
+
+
+def _panel_for(node: dict, shown: bool, st: dict | None = None,
+               live: bool = True) -> str:
     """One node's reading. Rendered once, used by the dialog and by the
     no-script path — the two cannot disagree because there is only one copy."""
-    rows = [
+    rows: list[tuple[str, str]] = []
+    now = _state_row(node["id"], st or {}, live)
+    if now:
+        rows.append(now)
+    rows += [
         ("When it runs", esc(node["when"])),
         ("What it does", esc(node["what"])),
         ("What it writes", esc(node["writes"])),
         ("Stops the run when", esc(node["stops"])),
+    ]
+    detour = _detours(node["id"])
+    if detour:
+        rows.append(("Detours", detour))
+    rows += [
         ("The contract", f'<code>{esc(node["contract"])}</code>'),
         ("Where to read it", a(f'/{node["screen"]}', f'{esc(node["screen"].title())} \u2192')),
     ]
@@ -230,11 +309,37 @@ def _panel_for(node: dict, shown: bool) -> str:
             + pairs + "</article>")
 
 
-def map_screen(root: str = ".", node: str = "", kind: str = "", query: str = "") -> str:
+def _live_line(st: dict, live: bool, kind: str, query: str) -> str:
+    """One line above the drawing: how many runs the numbers describe, and a way
+    to read the picture without them."""
+    keep = "&".join(p for p in (f"kind={quote_plus(kind)}" if kind else "",
+                                f"q={quote_plus(query)}" if query else "") if p)
+    toggle = (f'/map?{keep}&live={1 if not live else 0}' if keep
+              else f'/map?live={1 if not live else 0}')
+    word = "Hide the numbers" if live else "Show the numbers"
+    if not live:
+        said = "Numbers hidden \u2014 the machine as a description."
+    elif not st.get("available"):
+        said = "No runs on disk yet, so nothing here has a number."
+    else:
+        said = (f"{count(st['runs'])} runs on disk \u00b7 {count(st['done'])} agent-done "
+                f"\u00b7 {count(st['stopped'])} stopped somewhere")
+        if st["unreadable"]:
+            said += (f" \u00b7 {count(len(st['unreadable']))} could not be read, so the "
+                     f"counts are a floor, not a total")
+    return (f'<div class="map-live" data-live="{1 if live else 0}" role="status">'
+            f"<span>{said}</span><a class=\"quiet\" href=\"{toggle}\">{word}</a></div>")
+
+
+def map_screen(root: str = ".", node: str = "", kind: str = "", query: str = "",
+               live: bool = True, st: dict | None = None) -> str:
     kind = kind if kind in KIND_LABEL else ""
     query = (query or "").strip().lower()
     selected = node if node in mapdata.by_id() else ""
     dim = {n["id"] for n in mapdata.NODES if not _matches(n, kind, query)}
+    if st is None:
+        st = mapdata.state(root) if live else {"available": False, "runs": 0, "done": 0,
+                                               "stopped": 0, "unreadable": [], "nodes": {}}
 
     pill = ""
     if kind or query:
@@ -243,7 +348,8 @@ def map_screen(root: str = ".", node: str = "", kind: str = "", query: str = "")
         pill = (f'<div class="mappill" role="status">Showing {esc(why)} \u2014 '
                 f"{count(len(dim))} dimmed. <a href=\"/map\">Show all</a></div>")
 
-    panels = "".join(_panel_for(n, shown=(n["id"] == selected)) for n in mapdata.NODES)
+    panels = "".join(_panel_for(n, shown=(n["id"] == selected), st=st, live=live)
+                     for n in mapdata.NODES)
     detail = (
         '<section class="panel map-detail" id="map-detail"'
         + ("" if selected else " hidden") + ">"
@@ -259,27 +365,34 @@ def map_screen(root: str = ".", node: str = "", kind: str = "", query: str = "")
              "what it writes and what stops there.",
              crumb="Observe / Map",
              action=a("/gates", "The gate contract", cls="btn")),
-        toolbar(_search(query, kind), _segments(kind, query)),
+        toolbar(_search(query, kind, live), _segments(kind, query, live)),
         pill,
-        '<section class="panel map-card"><div class="body map-scroll">'
-        + _svg(dim, selected, kind, query) + "</div>"
+        '<section class="panel map-card">'
+        + _live_line(st, live, kind, query)
+        + '<div class="body map-scroll">'
+        + _svg(dim, selected, kind, query, st, live) + "</div>"
         '<div class="foot map-legend">'
         '<span><i class="lg k-gate"></i>gate</span>'
         '<span><i class="lg k-lane"></i>work</span>'
         '<span><i class="lg k-control"></i>control</span>'
         '<span><i class="lg k-proof"></i>proof</span>'
         '<span><i class="lg k-state"></i>ending</span>'
-        "<span>dot: the step can stop the run</span>"
-        + "".join(f"<span>dashed: {esc(label)}</span>"
-                  for _a, _b, kind, label in mapdata.EDGES if kind != "step")
+        "<span>dot: the step can stop a run</span>"
+        "<span>dashed: a detour, not the step forward</span>"
+        + ('<span class="nstat-key">number: runs that reached it</span>'
+           '<span class="nstop-key">amber: runs that stopped there</span>' if live else "")
         + "</div></section>",
         detail,
         '<dialog class="map-dialog" id="map-dialog" aria-label="One node"></dialog>',
         panel("What this picture is not",
-              "<p>It carries no counts. Every number in this console is read from evidence "
-              "on the request that rendered it, and a diagram with live numbers on it would "
-              "be one more thing to keep true. The overview says what is stuck and why; "
-              "this says what the machine is.</p>"
+              "<p>It is not a dashboard. The numbers on it are two facts the runner already "
+              "writes \u2014 how many runs reached a step, and how many stopped at one "
+              "\u2014 read on the request that rendered the page, with no estimate and no "
+              "history. Nothing here is averaged, projected or inferred; a step the console "
+              "cannot see says so in its panel instead of drawing a zero.</p>"
+              "<p>The overview is still where you go to find out what is stuck and what to "
+              "do about it. This tells you what the machine is, and how far work has got "
+              "through it.</p>"
               "<p>Every node's rule lives in <code>factory/gates/quality-gate.md</code>, and "
               "the prose walk-through is <code>docs/factory/pipeline.md</code>. When they "
               "change, this page changes with them: the model is a Python file, not a "

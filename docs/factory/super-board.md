@@ -329,9 +329,15 @@ The plan I would defend, smallest first:
    a kind filter dim rather than remove, `?node=` deep links open the same panel
    with or without the script, and the geometry is tested: no route crosses a box
    that is not its own. Canvas, drag and zoom are not in it — as agreed.
-4. Only then, if the map is used: a "Contract" mode that overlays live counts on
-   the same nodes (34 of 54 runs stopped at gate 4), which turns the picture into
-   the one thing neither product has — a map you can read *state* off.
+4. **Done** — the counts are on the map, and they are not a dashboard. Each node
+   carries two numbers read on the request: runs that reached it, and runs that
+   stopped there (amber, at the head of the box). They come from what the runner
+   already writes, so the node counts and the overview's reason groups are the
+   same numbers, and a test holds them equal. On this factory the picture reads:
+   54 runs in, 41 claimed, 24 built, 20 reviewed, 20 done — and the four amber
+   numbers are the four causes. The biggest loss is at the ticket, not the build.
+   A step the console cannot see (a merge, a job, a policy read) carries no
+   number and says why. `?live=0` shows the machine without the state.
 
 Say the word on 1 and I will do it; 3 is the one worth signing off on separately,
 because it adds a screen and a data module that the rest of the console does not

@@ -3,10 +3,13 @@
 `pipeline.md` is the canonical prose and `gates/quality-gate.md` is the
 contract; this module is the same machine drawn as something a person can
 point at. One node per gate, lane, control or ending; the columns are the
-order; the edges are the only routes between them. Nothing here reads
-evidence — a node says what the step *is*, never how many runs are in it. A
-picture with live numbers on it is the next step, and it would need this file
-to stay a description rather than become a dashboard.
+order; the edges are the only routes between them.
+
+The node table is a description and stays one: `state()` is the only thing here
+that reads evidence, it is called once per request, and it can only attach
+numbers the evidence carries — runs that reached a step, runs that stopped at
+one. There is no estimate in it, and a step whose count cannot be read says so
+instead of showing a zero.
 
 The rules this model has to obey, and `problems()` checks:
 
@@ -181,6 +184,7 @@ NODES: tuple[dict, ...] = (
         "contract": "docs/factory/human-merge-playbook.md",
         "stops": "Nothing can be automated through it: that is the point of it.",
         "screen": "gates",
+        "blind": "A merge is a person's act in the forge. This console watches runs, not pull requests, so it does not count them.",
     },
     {
         "id": "help", "col": "end", "row": 1, "kind": "state",
@@ -217,6 +221,7 @@ NODES: tuple[dict, ...] = (
         "stops": "A policy that refuses the run: it is recorded as a denial, not a "
                  "crash.",
         "screen": "policy",
+        "blind": "Policy is read, not run: an edit is counted on the Jobs screen's audit log, and a refusal is counted on the step that was refused.",
     },
     {
         "id": "jobs", "col": "", "row": 2, "kind": "control",
@@ -229,6 +234,7 @@ NODES: tuple[dict, ...] = (
         "stops": "An unknown name, an unknown parameter or a name with a space in it "
                  "is refused before anything starts.",
         "screen": "jobs",
+        "blind": "A job is something a person or an assistant started, and the audit log has it. This console only counts runs here.",
     },
     {
         "id": "evidence", "col": "", "row": 3, "kind": "proof",
@@ -241,6 +247,7 @@ NODES: tuple[dict, ...] = (
         "stops": "Broken evidence is never quietly hidden: the row marks it, and the "
                  "evidence screen lists the break.",
         "screen": "evidence",
+        "blind": "Every run has both chains; a run that fails verification is marked where it is shown, not counted here.",
     },
 )
 
@@ -269,6 +276,57 @@ BAND_NOTE = ("These are not stages. They are in force while every stage runs, an
              "one can stop the run on its own.")
 
 
+#: How a run's own evidence proves it reached a step: the stage names the runner
+#: writes into `state.json`. Two runs of `claim` mean one claimed the ticket and
+#: one was refused at admission, so the ticket gate counts both.
+REACHED: dict[str, tuple[str, ...]] = {
+    "ticket": ("claim", "admission"),
+    "claim": ("claim",),
+    "wisdom": ("investigate",),
+    "build": ("build",),
+    "scope": ("build",),
+    "checks": ("checks",),
+    "sealed": ("sealed",),
+    "push": ("pr",),
+    "review": ("review",),
+    "fix": ("fix_round_1", "fix_round_2"),
+    "budget": ("budget",),
+}
+
+#: Stage names the evidence carries that are not steps on this map. Named here
+#: so that a new one is a test failure rather than a number that quietly
+#: disappears from the picture.
+OFF_MAP: dict[str, str] = {
+    "finish": "written by every run, including the ones that stopped",
+    "provenance": "an agent build stamp on each stage, not a step",
+    "telemetry": "tokens and cost, not a step",
+    "scan": "part of the sealed-acceptance stage",
+    "ci": "the forge's check run, read at the review gate",
+    "policy": "a denial, counted on the step that was refused",
+    "error": "an ending, not a step",
+    "worktree": "setup inside the build stage",
+    "resume": "setup inside the claim stage",
+    "guarded": "a tool call, not a step",
+    "integration": "a check, counted at local checks",
+}
+
+#: A stop reason is a place, not a mood: this is where each one leaves the run.
+STOPS: dict[str, str] = {
+    "criteria": "ticket",
+    "questions": "wisdom",
+    "scope": "scope",
+    "checks": "checks",
+    "stall": "fix",
+    "review": "review",
+    "budget": "budget",
+    "other": "help",
+    "unstated": "help",
+}
+
+#: Endings that are an outcome rather than a stage.
+OUTCOMES: dict[str, str] = {"done": "agent-done", "help": "agent-needs-help"}
+
+
 def by_id() -> dict[str, dict]:
     return {n["id"]: n for n in NODES}
 
@@ -278,6 +336,49 @@ def search_text(node: dict) -> str:
     parts = [node["label"], node["gate"], KINDS.get(node["kind"], ""),
              node["what"], node["when"], node["writes"], node["contract"], node["stops"]]
     return " ".join(str(p) for p in parts if p).lower()
+
+
+def state(root: str = ".") -> dict:
+    """The live layer: how many runs on disk reached each step, and where they
+    stopped. The only function in this file that reads evidence.
+
+    Counts come from two things the runner already writes — the stage names in
+    `state.json` and the stop reason the overview groups by — so the map cannot
+    disagree with the overview. A step with no entry in `REACHED` gets `None`,
+    and the page says so rather than drawing a zero.
+    """
+    from . import data
+
+    board = data.runs(root)
+    rows = board["runs"]
+    reached = {node_id: sum(1 for row in rows if set(stages) & set(row.get("stages") or ()))
+               for node_id, stages in REACHED.items()}
+    outcomes = {node_id: sum(1 for row in rows if (row.get("outcome") or "") == want)
+                for node_id, want in OUTCOMES.items()}
+
+    stops: dict[str, int] = {}
+    why: dict[str, list[str]] = {}
+    for row in rows:
+        if "needs-help" not in (row.get("outcome") or ""):
+            continue
+        read = data.stop_reason(data.stop_lines(root, row), ticket=row.get("ticket"),
+                                budget_status=row.get("budget_status") or "",
+                                outcome=row.get("outcome") or "")
+        node_id = STOPS.get(read["key"], "help")
+        stops[node_id] = stops.get(node_id, 0) + 1
+        why.setdefault(node_id, []).append(read["label"])
+
+    nodes = {}
+    for node in NODES:
+        node_id = node["id"]
+        nodes[node_id] = {
+            "reached": outcomes.get(node_id, reached.get(node_id)),
+            "stopped": stops.get(node_id, 0),
+            "why": sorted(set(why.get(node_id, []))),
+        }
+    return {"available": bool(rows), "runs": len(rows),
+            "stopped": sum(stops.values()), "done": outcomes.get("done", 0),
+            "unreadable": list(board.get("skipped") or ()), "nodes": nodes}
 
 
 def problems(destinations: tuple[str, ...] = ()) -> list[str]:
@@ -312,4 +413,21 @@ def problems(destinations: tuple[str, ...] = ()) -> list[str]:
     for node in NODES:
         if node["id"] not in reached and node["id"] not in BAND:
             out.append(f"{node['id']}: orphaned — no edge and not in the band")
+
+    # the live layer: every number has to land on a node that exists, and every
+    # way a run can stop has to land somewhere, or the map under-reports.
+    from . import data
+    for node_id in (*REACHED, *OUTCOMES, *STOPS.values()):
+        if node_id not in nodes:
+            out.append(f"a count points at node {node_id!r}, which does not exist")
+    counted = {name for names in REACHED.values() for name in names}
+    clash = counted & set(OFF_MAP)
+    if clash:
+        out.append(f"stages {sorted(clash)} are both a step and declared off the map")
+    for node_id in REACHED:
+        if node_id not in nodes:
+            out.append(f"stage names point at node {node_id!r}, which does not exist")
+    for key, _label, _note, _needles, _action in data.REASONS:
+        if key not in STOPS:
+            out.append(f"stop reason {key!r} has no node — the map would lose it")
     return out

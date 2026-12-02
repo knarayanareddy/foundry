@@ -374,13 +374,49 @@ the truth.
   `?kind=gate&q=sealed` dims the other nodes instead of removing them, so the
   picture never reflows while you are reading it, and a filtered view is a link
   you can send someone.
-- **It carries no counts, on purpose.** A number on the map would be one more
-  thing to keep true; the overview says how the factory is doing, the map says
-  what it is. That is why the geometry test can be exact: nothing here depends on
-  a run.
+- **The numbers are two facts, and only two.** How many runs reached a step
+  (quiet, at the foot of the box) and how many stopped there (amber, at the head,
+  where the "can stop a run" dot would otherwise be). Both are read from what the
+  runner already writes — the stage names in `state.json` and the stop reason the
+  overview groups by — so the map cannot disagree with the overview, and
+  `test_web` asserts it does not: per-node stop counts have to equal the reason
+  groups, and every stage name in evidence has to be either a place on the map or
+  a named exception in `OFF_MAP`. A new stage name is a test failure, not a number
+  that silently disappears.
+- **A step the console cannot see says so.** A merge is a person's act, a job is
+  an audit line, policy is read rather than run: those four nodes carry no
+  number, and their panel says why instead of drawing a zero.
+- **`?live=0` gives you the machine without the state**, for the times the picture
+  is the point. It is URL state like everything else here, so it survives a click
+  on a node and a filtered view can be sent to someone.
+- **Unreadable evidence is a floor, not a total.** If any run on disk cannot be
+  read, the line above the drawing says the counts are a floor — the same rule the
+  rest of the console applies to a broken chain.
 
 The drawing is 904×496 CSS pixels and is never scaled — a narrow window scrolls
-it rather than shrinking 13px labels below the readable floor.
+it rather than shrinking 13px labels below the readable floor. What it showed on
+the box it was built on:
+
+| column | step | reached | stopped |
+|---|---|---|---|
+| Intake | a ticket (gate 0) | 54 | **13** — no acceptance criteria |
+| Intake | claim (gate 0b) | 41 | - |
+| Intake | investigation (gate 1) | 41 | **13** — open design questions |
+| Build | the change (gate 2) | 24 | - |
+| Build | scope (gate 2) | 24 | - |
+| Build | local checks (gate 3) | 20 | **4** — checks failed |
+| Build | sealed acceptance (gate 3c) | 20 | - |
+| Land | push · PR (gate 3b) | 20 | - |
+| Land | review on the head (gate 4) | 20 | - |
+| Land | fix rounds (gate 5) | 17 | - |
+| Anywhere | budget | 4 | **4** — budget exhausted |
+| End | agent-done | 20 | - |
+| End | needs help | 34 | - |
+
+which is the funnel the overview describes in prose: 54 runs, 20 finished, 34
+stopped, and the four causes are the four amber numbers. Reading it that way is
+the point of the screen: the biggest single loss on this factory is not the build
+— it is 26 runs that never got a ticket worth building.
 
 ## The write model
 

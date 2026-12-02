@@ -399,6 +399,16 @@ def _on_edge(point: tuple[int, int], origin: tuple[int, int]) -> bool:
     return (inside_x and y in (oy, oy + h)) or (inside_y and x in (ox, ox + w))
 
 
+def _node_blocks(html: str, cls: str) -> str:
+    """Every `<a class="node …">` block that carries a `cls` count, as one string."""
+    out = []
+    for block in html.split('<a href="/map?node=')[1:]:
+        block = block[:block.index("</a>")]
+        if f'class="{cls}"' in block:
+            out.append(block)
+    return "".join(out)
+
+
 def _empty_root() -> str:
     """A throwaway root with no evidence, so "nothing is stuck" can be tested
     without depending on the repository's own run directory."""
@@ -513,12 +523,68 @@ class MapTests(unittest.TestCase):
         self.assertNotIn("<script>", html)
         self.assertNotIn(" is-dim", html)
 
-    def test_the_drawing_carries_no_counts(self) -> None:
-        """The picture says what the machine is; the overview says how it is
-        doing. If a number appears inside the SVG, those two have merged."""
+    def test_the_numbers_on_the_map_are_the_overview_s_numbers(self) -> None:
+        """The map may not keep its own books. If these two ever disagree, one of
+        them is telling a person something untrue about their factory."""
+        st = mapdata.state(ROOT)
+        overview = data.stop_reasons(ROOT)
+        self.assertEqual(st["stopped"], overview["total"])
+        per_node: dict[str, int] = {}
+        for group in overview["groups"]:
+            node_id = mapdata.STOPS[group["key"]]
+            per_node[node_id] = per_node.get(node_id, 0) + group["count"]
+        for node_id, node in st["nodes"].items():
+            self.assertEqual(node["stopped"], per_node.get(node_id, 0), node_id)
+        self.assertEqual(st["done"], sum(1 for row in data.runs(ROOT)["runs"]
+                                         if row["outcome"] == "agent-done"))
+
+    def test_every_stage_name_in_evidence_has_a_place_on_the_map(self) -> None:
+        """Vocabulary drift is how a picture starts lying: a new stage name that
+        nobody mapped would simply vanish from the counts."""
+        known = {name for names in mapdata.REACHED.values() for name in names}
+        seen = {name for row in data.runs(ROOT)["runs"] for name in (row["stages"] or ())}
+        unplaced = seen - known - set(mapdata.OFF_MAP)
+        self.assertEqual(unplaced, set(), f"no place on the map for {sorted(unplaced)}")
+        both = seen & known & set(mapdata.OFF_MAP)
+        self.assertEqual(both, set(), f"{sorted(both)} are both a step and off the map")
+
+    def test_a_step_the_console_cannot_see_says_so(self) -> None:
         html = screens_map.map_screen(ROOT)
+        for node_id in ("merge", "policy", "jobs", "evidence"):
+            node = mapdata.by_id()[node_id]
+            self.assertTrue(node.get("blind"), f"{node_id} has no honest sentence")
+            panel = html[html.index(f'data-panel="{node_id}"'):]
+            panel = panel[:panel.index("</article>")]
+            self.assertIn(components.esc(node["blind"])[:40], panel)
+            self.assertNotIn(f'data-id="{node_id}"', _node_blocks(html, "nstat"))
+
+    def test_the_nodes_that_stopped_are_marked_in_amber(self) -> None:
+        st = mapdata.state(ROOT)
+        html = screens_map.map_screen(ROOT)
+        for node_id, node in st["nodes"].items():
+            if node["stopped"]:
+                self.assertIn(f"stopped here", html)
+        marked = re.findall(r'data-id="([a-z]+)"', _node_blocks(html, "nstop"))
+        expected = {nid for nid, node in st["nodes"].items() if node["stopped"]}
+        self.assertEqual(set(marked), expected)
+
+    def test_hiding_the_numbers_leaves_the_picture(self) -> None:
+        html = screens_map.map_screen(ROOT, live=False)
+        self.assertNotIn('class="nstat"', html)
+        self.assertNotIn('class="nstop"', html)
+        self.assertIn('data-live="0"', html)
+        self.assertIn("Numbers hidden", html)
         svg = html[html.index("<svg"):html.index("</svg>")]
         self.assertNotRegex(svg, r">\s*\d+\s*<")
+        for node in mapdata.NODES:
+            self.assertIn(f'data-id="{node["id"]}"', html)
+
+    def test_with_the_numbers_on_only_the_counts_are_digits(self) -> None:
+        html = screens_map.map_screen(ROOT)
+        svg = html[html.index("<svg"):html.index("</svg>")]
+        stripped = re.sub(r'<text class="n(stat|stop)"[^>]*>.*?</text>', "", svg)
+        stripped = re.sub(r"<title>.*?</title>", "", stripped)
+        self.assertNotRegex(stripped, r">\s*\d+\s*<")
 
     def test_no_route_crosses_a_node_that_is_not_its_own(self) -> None:
         """The whole reason the layout is data and the routing is code: a line

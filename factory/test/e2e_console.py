@@ -396,6 +396,7 @@ def main() -> int:
 
     print("\n== the map ==")
     status, map_html, _ = get("/map")
+    nodes_live = map_html.count('data-id="')
     check(status == 200, "GET /map is 200", str(status))
     node_links = sorted(set(re.findall(r'href="/map\?node=([a-z-]+)"', map_html)))
     check(len(node_links) >= 12, "the map draws the machine", f"{len(node_links)} nodes")
@@ -413,6 +414,28 @@ def main() -> int:
           f'{gates_only.count(" is-dim")} dimmed')
     status, junk, _ = get("/map?kind=%3Cscript%3E")
     check(status == 200 and "<script>" not in junk, "an unknown kind is ignored, not echoed")
+    live = re.search(r"(\d+) runs on disk \u00b7 (\d+) agent-done \u00b7 (\d+) stopped somewhere",
+                     map_html)
+    check(bool(live), "the map says what its numbers describe")
+    if live:
+        runs_n, done_n, stopped_n = (int(x) for x in live.groups())
+        amber = [int(x) for x in re.findall(
+            r'class="nstop"[^>]*><title>[^<]*</title>(\d+)<', map_html)]
+        check(sum(amber) == stopped_n,
+              "the amber marks add up to the stopped total the page states",
+              f"{sum(amber)} on nodes, {stopped_n} stated")
+        reached = [int(x) for x in re.findall(r'class="nstat"[^>]*>(\d+)<', map_html)]
+        check(bool(reached) and max(reached) <= runs_n,
+              "no step claims more runs than exist", f"max {max(reached) if reached else None}")
+        check(done_n + stopped_n <= runs_n,
+              "the endings do not add up to more runs than there are",
+              f"{done_n} + {stopped_n} > {runs_n}")
+    status, quiet, _ = get("/map?live=0")
+    check(status == 200 and 'class="nstat"' not in quiet and 'class="nstop"' not in quiet,
+          "the numbers can be switched off")
+    check(quiet.count('data-id="') == nodes_live,
+          "switching the numbers off removes no nodes",
+          f'{quiet.count(chr(34) + "data-id=" + chr(34))} of {nodes_live}')
     status, _junk, _ = get("/map?node=../../etc/passwd")
     check(status == 200, "a traversal in ?node= is still a page", str(status))
 
