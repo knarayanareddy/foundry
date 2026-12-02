@@ -160,6 +160,16 @@ python3 -m factory.runner.runner replay <run-id>
     # Deterministic: same directory in, same bytes out, so a run can be frozen
     # as an eval fixture. `--json` for machines.
 make kpi                 # now includes cost: total, per run, per opened PR
+make review              # first-party review of this branch vs origin/main
+    # diff + gate policy + the secret scanner -> findings with severity,
+    # file:line and a disposition, and one verdict: approve, flag-human or
+    # changes-requested. Deterministic (no model, no network, no clock), so it
+    # can gate CI and be argued with; `--fail-on high|medium|low|none` moves the
+    # blocking threshold (CI uses `high`: a secret shape stops a merge, a large
+    # diff is reported and flagged). An empty diff reports `nothing-to-review`,
+    # never `approve`. `--record PATH` writes JSON evidence; `--ledger RUN_DIR`
+    # puts the verdict on a run's hash-chained ledger, so "what did the review
+    # say" is answerable from the same artifact an auditor verifies.
 make eval                # the eval set: frozen cases + hidden checks -> pass@1
     # a case is one frozen run plus the checks that run never saw (outcome,
     # required/forbidden stages, fix rounds, token and dollar ceilings, whether
