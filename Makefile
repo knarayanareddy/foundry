@@ -116,6 +116,11 @@ dashboard:
 ui:
 	$(PY) -m factory.web.app --port 8770
 
+# Drives a *running* console over HTTP: every screen, every tab, every link,
+# a real job, the policy round trip, and the refusals. Start `make ui` first.
+e2e:
+	$(PY) -m factory.test.e2e_console --base http://127.0.0.1:$${PORT:-8770}
+
 policy-equivalence:
 	$(PY) scripts/policy_equivalence.py
 

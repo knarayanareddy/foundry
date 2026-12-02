@@ -32,14 +32,19 @@ BACKUP_DIR = os.path.join(UI_DIR, "backups")
 MAX_BYTES = 200_000
 #: the only files this module will ever write, and only when they exist
 ALLOWED = ("admission.json", "budget.json", "paths.json", "stages.json", "tools.json")
-#: shapes that are structurally meaningful per file
+#: shapes that are structurally meaningful per file. budget.json is not a list
+#: of policy entries: it is one number and a warning fraction, so demanding a
+#: "policies" key from it made that file impossible to save (found by the
+#: end-to-end pass, which tried to stage every file the editor offers).
 REQUIRED_KEYS = {
     "admission.json": ("policies",),
-    "budget.json": ("policies",),
+    "budget.json": ("default_token_budget",),
     "paths.json": ("policies",),
     "stages.json": ("policies",),
     "tools.json": ("policies",),
 }
+#: files whose required key is a list of policy entries
+LIST_FILES = ("admission.json", "paths.json", "stages.json", "tools.json")
 
 
 class PolicyError(ValueError):
@@ -77,8 +82,12 @@ def validate(name: str, text: str) -> dict:
     for key in REQUIRED_KEYS.get(name, ()):
         if key not in parsed:
             raise PolicyError(f"missing required key {key!r}")
-        if not isinstance(parsed[key], list):
+        if name in LIST_FILES and not isinstance(parsed[key], list):
             raise PolicyError(f"{key!r} must be a list")
+    if name == "budget.json":
+        budget = parsed["default_token_budget"]
+        if not isinstance(budget, int) or isinstance(budget, bool) or budget <= 0:
+            raise PolicyError(f"default_token_budget must be a positive integer, got {budget!r}")
     for entry in parsed.get("policies", []):
         if not isinstance(entry, dict):
             raise PolicyError("every entry in 'policies' must be an object")
@@ -89,7 +98,7 @@ def validate(name: str, text: str) -> dict:
         if entry.get("effect") not in ("allow", "deny", "escalate"):
             raise PolicyError(
                 f"effect must be allow, deny or escalate, got {entry.get('effect')!r}")
-    return {"parsed": parsed, "entries": len(parsed.get("policies", []))}
+    return {"parsed": parsed, "entries": _entries(text)}
 
 
 def diff(name: str, current: str, proposed: str) -> str:
@@ -122,7 +131,11 @@ def _entries(text: str) -> int | None:
         parsed = json.loads(text)
     except json.JSONDecodeError:
         return None
-    return len(parsed.get("policies", [])) if isinstance(parsed, dict) else None
+    if not isinstance(parsed, dict):
+        return None
+    if "policies" in parsed and isinstance(parsed["policies"], list):
+        return len(parsed["policies"])
+    return 1 if "default_token_budget" in parsed else None
 
 
 def apply(root: str, token: str, actor: str = "ui") -> dict:

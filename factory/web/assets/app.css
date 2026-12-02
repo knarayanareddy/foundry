@@ -330,28 +330,39 @@ code, kbd, samp { font-family: var(--mono); }
 .build b { color: var(--rail-text); font-weight: 600; }
 
 /* collapsed rail: icons only, labels out of the way */
-.app[data-rail="collapsed"] .brand .name,
-.app[data-rail="collapsed"] .nav .grp > summary span,
-.app[data-rail="collapsed"] .nav a span,
-.app[data-rail="collapsed"] .nav .count,
-.app[data-rail="collapsed"] .side-foot,
-.app[data-rail="collapsed"] .rail-toggle svg { display: none; }
-.app[data-rail="collapsed"] .side-head { padding: 16px 0 12px; justify-content: center; }
-.app[data-rail="collapsed"] .rail-toggle {
+/* A collapsed rail never hides what it is: hover or keyboard focus peeks it
+   back open over the canvas, labels and all. Nothing is display:none forever. */
+.app[data-rail="collapsed"] .side {
+  position: relative; z-index: 31; overflow: visible;
+}
+.app[data-rail="collapsed"][data-rail-peek] .side {
+  width: var(--rail-w);
+  box-shadow: var(--shadow-lg), inset -1px 0 0 var(--rail-line);
+}
+
+.app[data-rail="collapsed"]:not([data-rail-peek]) .brand .name,
+.app[data-rail="collapsed"]:not([data-rail-peek]) .nav .grp > summary span,
+.app[data-rail="collapsed"]:not([data-rail-peek]) .nav a span,
+.app[data-rail="collapsed"]:not([data-rail-peek]) .nav .count,
+.app[data-rail="collapsed"]:not([data-rail-peek]) .side-foot { display: none; }
+
+.app[data-rail="collapsed"]:not([data-rail-peek]) .side-head { padding: 16px 0 12px; justify-content: center; }
+.app[data-rail="collapsed"]:not([data-rail-peek]) .rail-toggle {
   position: absolute; top: 52px; left: 50%; transform: translateX(-50%);
   margin: 0; width: 24px; height: 24px;
 }
-.app[data-rail="collapsed"] .rail-toggle svg { display: block; transform: rotate(180deg); }
-.app[data-rail="collapsed"] .nav { padding: 32px 8px 16px; }
-.app[data-rail="collapsed"] .nav .grp > summary {
+.app[data-rail="collapsed"]:not([data-rail-peek]) .rail-toggle svg { transform: rotate(180deg); }
+.app[data-rail="collapsed"]:not([data-rail-peek]) .nav { padding: 32px 8px 16px; }
+.app[data-rail="collapsed"]:not([data-rail-peek]) .nav .grp > summary {
   padding: 12px 0 8px; justify-content: center;
 }
-.app[data-rail="collapsed"] .nav .grp > summary::after {
+.app[data-rail="collapsed"]:not([data-rail-peek]) .nav .grp > summary::after {
   content: ""; width: 14px; height: 1px; margin: 0;
   background: var(--rail-line); border: 0; transform: none;
 }
-.app[data-rail="collapsed"] .nav a { justify-content: center; padding: 8px 0; }
-.app[data-rail="collapsed"] .nav a[aria-current="page"]::before { left: -8px; }
+.app[data-rail="collapsed"]:not([data-rail-peek]) .nav a { justify-content: center; padding: 8px 0; gap: 0; }
+.app[data-rail="collapsed"]:not([data-rail-peek]) .nav a[aria-current="page"]::before { left: -8px; }
+.app[data-rail="collapsed"]:not([data-rail-peek]) .nav a svg { opacity: .92; }
 
 /* ── canvas + top bar ────────────────────────────────────────────────── */
 .canvas {

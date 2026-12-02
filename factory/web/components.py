@@ -108,13 +108,17 @@ def label_of(slug: str) -> str:
 
 def nav(screen: str, counts: dict[str, str] | None = None) -> str:
     """The rail: five collapsible groups, each a native <details>, so folding a
-    section away is keyboard-usable and works with the script switched off. The
-    group holding the current screen is always open."""
+    section away is keyboard-usable and works with the script switched off.
+
+    Every group ships *open*: a first-time visitor has to be able to read all
+    fifteen destinations without guessing which of five labels hides them. The
+    script folds the ones a person folded; the group holding the current screen
+    is never folded."""
     counts = counts or {}
     here = {slug: group for group, items in NAV for slug, _l, _i in items}
     out = []
     for group, items in NAV:
-        is_open = here.get(screen) == group
+        is_open = True
         out.append(f'<details class="grp"{" open" if is_open else ""}>'
                    f"<summary><span>{esc(group)}</span></summary>")
         for slug, label, icon_name in items:
@@ -132,7 +136,9 @@ def tabs(items: list[tuple[str, str, str]], active: str) -> str:
     already embedded in the label by the caller."""
     out = []
     for label, href, key in items:
-        current = ' aria-current="page"' if key == active else ""
+        # aria-current="page" is reserved for the rail: a tab selects a view of
+        # this page, it does not navigate to another one.
+        current = ' aria-current="true"' if key == active else ""
         out.append(f'<a href="{esc(href)}"{current}>{label}</a>')
     return f'<nav class="tabs" aria-label="Page sections">{"".join(out)}</nav>'
 
@@ -345,7 +351,9 @@ def segmented(items: list[tuple[str, str, str]], active: str) -> str:
     the distinction matters: tabs change the view, segments refine it."""
     out = []
     for label, href, key in items:
-        current = ' aria-current="page"' if key == active else ""
+        # aria-current="page" is reserved for the rail: a tab selects a view of
+        # this page, it does not navigate to another one.
+        current = ' aria-current="true"' if key == active else ""
         out.append(f'<a href="{esc(href)}"{current}>{label}</a>')
     return f'<div class="seg">{"".join(out)}</div>'
 

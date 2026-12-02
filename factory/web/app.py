@@ -189,7 +189,12 @@ class Handler(BaseHTTPRequestHandler):
         if slug == "runs":
             content = screens.runs(root, query.get("q", ""), tab)
         elif slug == "policy":
-            content = screens.policy(root, query.get("file", ""))
+            wanted = query.get("file", "")
+            if wanted and wanted not in policyedit.ALLOWED:
+                self._404("policy", f"no policy file named {wanted!r}", "/policy",
+                          "policy", head_only)
+                return
+            content = screens.policy(root, wanted)
         elif slug == "library":
             content = screens_ops.library(root, "", tab)
         elif slug in ("evidence", "security"):

@@ -285,7 +285,9 @@ def run_detail(root: str, run_id: str, tab: str = "trace") -> str | None:
         head(run_id, f"ticket #{s['ticket']} · {s['outcome']} · {count(len(s['stages']))} stages",
              crumb=f'<a href="/runs">Runs</a> / {esc(run_id)}',
              action=(a(f"/evidence/runs/{run_id}/ledger.jsonl", "Raw ledger", cls="btn")
-                     + " " + button("Simulate again", "simulate", kind="primary")),
+                     if os.path.isfile(os.path.join(root, "evidence/runs", run_id, "ledger.jsonl"))
+                     else "")
+                     + button("Simulate again", "simulate", kind="primary"),
              tabbar=tabbar),
         strip([
             metric("tokens", count(budget["spent_tokens"]),
@@ -319,7 +321,9 @@ def run_detail(root: str, run_id: str, tab: str = "trace") -> str | None:
             "\n".join(f"{e.get('seq', '?'):>3}  {e.get('kind', '?'):<10} {e.get('outcome', '')}"
                        for e in detail["ledger_entries"]) or "no ledger entries", max_height="520px"),
             meta=f"{led_n} entries · head {esc(s.get('ledger_head', '')[:12])}" if s.get("ledger_head") else "",
-            action=a(f"/evidence/runs/{run_id}/ledger.jsonl", "raw", cls="btn sm")))
+            action=(a(f"/evidence/runs/{run_id}/ledger.jsonl", "raw", cls="btn sm")
+                    if os.path.isfile(os.path.join(root, "evidence/runs", run_id, "ledger.jsonl"))
+                    else "")))
     elif tab == "budget":
         pairs = [
             ("spent", count(budget["spent_tokens"])),

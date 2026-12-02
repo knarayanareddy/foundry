@@ -1,0 +1,390 @@
+"""End-to-end flow check for the console: every screen, every tab, every link,
+every read-only job, the policy stage -> apply -> revert chain, and the refusals.
+
+This is not a unit test. It drives a *running* console over HTTP the way a
+browser does, so it catches the class of failure a unit test cannot: a screen
+that renders but whose links 404, a tab that exists but is never marked active,
+a job that starts but never finishes, a policy round trip that loses bytes.
+
+    python3 -m factory.web.app --port 8765 &
+    python3 -m factory.test.e2e_console --base http://127.0.0.1:8765
+
+Exit code 0 means every check passed. Each failure names the URL and what was
+expected, because "it is glitchy" is not a bug report.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from html.parser import HTMLParser
+
+FAILS: list[str] = []
+CHECKS = [0]
+
+
+def check(ok: bool, what: str, detail: str = "") -> bool:
+    CHECKS[0] += 1
+    if not ok:
+        FAILS.append(f"{what}{(' :: ' + detail) if detail else ''}")
+        print(f"  FAIL  {what}{(' :: ' + detail) if detail else ''}")
+    return ok
+
+
+class Get:
+    def __init__(self, base: str):
+        self.base = base.rstrip("/")
+
+    def __call__(self, path: str, head: bool = False):
+        req = urllib.request.Request(self.base + path, method="HEAD" if head else "GET")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as res:
+                body = b"" if head else res.read()
+                return res.status, body.decode("utf-8", "replace"), dict(res.headers)
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read().decode("utf-8", "replace"), dict(exc.headers)
+
+    def post(self, path: str, payload: dict, headers: dict | None = None):
+        data = json.dumps(payload).encode()
+        hdrs = {"Content-Type": "application/json", "X-Foundry-Ui": "1"}
+        hdrs.update(headers or {})
+        req = urllib.request.Request(self.base + path, data=data, headers=hdrs, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=300) as res:
+                return res.status, res.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read().decode("utf-8", "replace")
+
+    def raw(self, path: str, method: str, headers: dict | None = None):
+        req = urllib.request.Request(self.base + path, method=method, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as res:
+                return res.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+
+class Balance(HTMLParser):
+    """Crude but useful: every non-void element closes, and nothing leaks."""
+
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+            "meta", "param", "source", "track", "wbr", "path", "circle", "rect",
+            "line", "polyline", "polygon", "use", "stop"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack: list[str] = []
+        self.errors: list[str] = []
+        self.links: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "a" and a.get("href"):
+            self.links.append(a["href"])
+        if tag not in self.VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in self.VOID:
+            return
+        if not self.stack:
+            self.errors.append(f"</{tag}> with nothing open")
+        elif self.stack[-1] != tag:
+            if tag in self.stack:
+                while self.stack and self.stack[-1] != tag:
+                    self.errors.append(f"<{self.stack.pop()}> never closed")
+                self.stack.pop()
+            else:
+                self.errors.append(f"</{tag}> never opened")
+        else:
+            self.stack.pop()
+
+
+def parse(html: str) -> Balance:
+    b = Balance()
+    b.feed(html)
+    b.close()
+    if b.stack:
+        b.errors.append("unclosed: " + ", ".join(b.stack[:4]))
+    return b
+
+
+LEAKS = [
+    (re.compile(r"Traceback \(most recent call last\)"), "python traceback in the page"),
+    (re.compile(r"&amp;lt;"), "double-escaped markup"),
+    (re.compile(r"\bKeyError\b|\bAttributeError\b|\bTypeError\b"), "python exception class in the page"),
+    (re.compile(r"\{\{|\}\}|%\([a-z_]+\)s"), "unfilled template placeholder"),
+    (re.compile(r">\s*None\s*<"), "python None rendered as a value"),
+    (re.compile(r">\s*nan\s*<|>\s*inf\s*<"), "nan/inf rendered as a value"),
+    (re.compile(r">\s*undefined\s*<"), "javascript undefined rendered as a value"),
+]
+
+
+def check_page(get: Get, path: str, *, label: str = "", expect_title: str = "") -> str:
+    status, html, headers = get(path)
+    name = label or path
+    check(status == 200, f"GET {name} is 200", f"got {status}")
+    if status != 200:
+        return html
+    check(html.lstrip().lower().startswith("<!doctype html>"), f"GET {name} is a full document")
+    check("</html>" in html, f"GET {name} closes </html>")
+    parsed = parse(html)
+    check(not parsed.errors, f"GET {name} is balanced HTML", "; ".join(parsed.errors[:3]))
+    current = html.count('aria-current="page"')
+    check(current == 1, f"GET {name} marks exactly one rail item", f"found {current}")
+    check('name="description"' in html, f"GET {name} has a meta description")
+    check('class="topbar"' in html, f"GET {name} has the utility bar")
+    for rx, why in LEAKS:
+        m = rx.search(html)
+        check(m is None, f"GET {name} has no leak ({why})", (m.group(0)[:60] if m else ""))
+    if expect_title:
+        check(f"<title>{expect_title}" in html or expect_title in html,
+              f"GET {name} title says {expect_title!r}")
+    return html
+
+
+def crawl(get: Get, html: str, origin_path: str, seen: set[str], queue: list[str]) -> None:
+    for href in re.findall(r'href="(/[^"#]*)"', html):
+        if href.startswith("/assets/") or href.startswith("/api/"):
+            continue
+        if href not in seen:
+            seen.add(href)
+            queue.append(href)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base", default="http://127.0.0.1:8765")
+    ap.add_argument("--skip-jobs", action="store_true", help="read-only pass: no job is started")
+    args = ap.parse_args()
+    get = Get(args.base)
+    root = os.getcwd()
+
+    print(f"\n== health and static assets ({args.base}) ==")
+    status, body, _ = get("/healthz")
+    check(status == 200 and '"ok": true' in body, "healthz answers ok")
+    health = json.loads(body)
+    check(health.get("runs", 0) > 0, "healthz counts runs", str(health))
+    for asset, marker in (("/assets/app.css", "--surface:"), ("/assets/app.js", "use strict"),
+                          ("/assets/app.js", "railPeek")):
+        status, text, headers = get(asset)
+        check(status == 200, f"{asset} is served")
+        check(marker in text, f"{asset} contains {marker!r}")
+        check("text/css" in headers.get("Content-Type", "") if asset.endswith(".css")
+              else "javascript" in headers.get("Content-Type", ""), f"{asset} has the right content type",
+              headers.get("Content-Type", ""))
+
+    print("\n== every screen, every tab ==")
+    screens = ["/deck", "/runs", "/tickets", "/gates", "/policy", "/access", "/models",
+               "/library", "/monitor", "/evals", "/review", "/evidence", "/security",
+               "/setup", "/jobs", "/"]
+    seen: set[str] = set()
+    queue: list[str] = []
+    for path in screens:
+        html = check_page(get, path, expect_title="Foundry console")
+        check(html.count('<a href="/') >= 15, f"GET {path} shows all 15 destinations")
+        groups = html.count("<details")
+        opened = html.count('<details class="grp" open>')
+        check(groups == 5 and opened == 5, f"GET {path} opens all five nav groups",
+              f"{opened} of {groups} open")
+        crawl(get, html, path, seen, queue)
+
+    variants = {
+        "/runs": ["all", "done", "help", "nochain"],
+        "/library": ["rules", "playbooks", "contracts"],
+        "/evidence": ["chains", "sealed", "decisions"],
+        "/security": ["patterns", "allowlist", "scans"],
+        "/policy": [],
+    }
+    for path, tabs in variants.items():
+        for tab in tabs:
+            url = f"{path}?tab={tab}"
+            html = check_page(get, url)
+            if 'class="tabs"' in html:
+                check('aria-current="true"' in html or "is-on" in html,
+                      f"GET {url} marks an active tab")
+            crawl(get, html, url, seen, queue)
+
+    print("\n== policy files, run details, run tabs ==")
+    for name in sorted(os.listdir(os.path.join(root, "factory/policy"))):
+        if not name.endswith(".json"):
+            continue
+        url = f"/policy?file={name}"
+        html = check_page(get, url, label=url)
+        check('id="policy-text"' in html, f"GET {url} renders an editor")
+
+    runs_dir = os.path.join(root, "evidence/runs")
+    run_ids = sorted(d for d in os.listdir(runs_dir)
+                     if d.startswith("run-") and os.path.isdir(os.path.join(runs_dir, d)))[:6]
+    for run_id in run_ids:
+        url = f"/runs/{run_id}"
+        html = check_page(get, url, label=url)
+        check(run_id.split("-")[-1] in html or run_id in html, f"GET {url} names the run it shows")
+        for tab in ("trace", "artifacts", "ledger", "budget"):
+            t_url = f"{url}?tab={tab}"
+            t_html = check_page(get, t_url, label=t_url)
+            if 'class="tabs"' in t_html:
+                check('aria-current="true"' in t_html, f"GET {t_url} marks its tab active")
+        crawl(get, html, url, seen, queue)
+
+    print("\n== every link on every page resolves ==")
+    checked = 0
+    while queue:
+        href = queue.pop(0)
+        if href.startswith("/evidence/") and href.endswith((".json", ".jsonl", ".md", ".txt")):
+            status = get.raw(href, "GET")
+        else:
+            status, html, _ = get(href)
+            if status == 200:
+                crawl(get, html, href, seen, queue)
+        checked += 1
+        check(status in (200, 204), f"link {href} resolves", f"got {status}")
+        if checked > 260:
+            break
+    print(f"  ({checked} links followed)")
+
+    print("\n== read endpoints ==")
+    for path, key in (("/api/board.json", "runs"), ("/api/evals.json", "cases"),
+                      ("/api/jobs", "jobs"), ("/api/audit", "audit")):
+        status, body, _ = get(path)
+        check(status == 200, f"GET {path} is 200")
+        try:
+            data = json.loads(body)
+        except json.JSONDecodeError:
+            check(False, f"GET {path} returns JSON")
+            continue
+        check(key in data or isinstance(data, list), f"GET {path} carries {key!r}",
+              str(list(data)[:6]))
+
+    print("\n== consistency between screens ==")
+    _, board_body, _ = get("/api/board.json")
+    board = json.loads(board_body)
+    runs_api = board.get("runs", [])
+    _, runs_html, _ = get("/runs")
+    check(str(len(runs_api)) in runs_html, "the runs screen agrees with the runs API",
+          f"{len(runs_api)} in the API")
+    on_disk = [d for d in os.listdir(runs_dir) if os.path.isdir(os.path.join(runs_dir, d))]
+    check(len(runs_api) == len(on_disk), "the runs API agrees with the evidence directory",
+          f"api {len(runs_api)} vs disk {len(on_disk)}")
+    _, deck_html, _ = get("/deck")
+    check(str(len(runs_api)) in deck_html, "the overview agrees with the runs API")
+
+    print("\n== refusals ==")
+    check(get("/no-such-screen")[0] == 404, "an unknown screen is 404")
+    check(get("/runs/run-does-not-exist")[0] == 404, "an unknown run is 404")
+    check(get("/policy?file=../../etc/passwd")[0] == 404, "a traversal in ?file= is 404")
+    check(get("/policy?file=no-such.json")[0] == 404, "an unknown policy file is 404")
+    check(get("/evidence/../../etc/passwd")[0] in (400, 404), "a traversal under /evidence/ is refused")
+    for method in ("PUT", "DELETE", "PATCH"):
+        check(get.raw("/api/jobs", method) == 405, f"{method} is 405")
+    check(get.post("/api/jobs", {"name": "kpi"}, headers={"X-Foundry-Ui": ""})[0] == 403,
+          "a write without the guard header is 403")
+    check(get.post("/api/jobs", {"name": "kpi"},
+                   headers={"Origin": "https://evil.example"})[0] == 403,
+          "a cross-origin write is 403")
+    check(get.post("/api/jobs", {"name": "no-such-job"})[0] == 404, "an unknown job is 404")
+    check(get.post("/api/jobs", {"name": "preflight",
+                                 "params": {"profile": "../../etc/passwd"}})[0] == 400,
+          "an unlisted job parameter is 400")
+
+    print("\n== policy: validate, stage, apply, revert (bytes must survive) ==")
+    target = "budget.json"
+    path = os.path.join(root, "factory/policy", target)
+    before = open(path, "rb").read()
+    digest_before = hashlib.sha256(before).hexdigest()
+    original = json.loads(before)
+    edited = dict(original)
+    edited["_e2e"] = "round trip"
+    status, body = get.post("/api/policy/stage", {"file": target,
+                                                  "text": json.dumps(edited, indent=2) + "\n"})
+    check(status == 200, "stage accepts a valid edit", body[:120])
+    staged = json.loads(body) if status == 200 else {}
+    check(bool(staged.get("token")), "stage returns a token")
+    check("---" in staged.get("diff", ""), "stage returns a unified diff")
+    check(hashlib.sha256(open(path, "rb").read()).hexdigest() == digest_before,
+          "staging wrote nothing to disk")
+    if staged.get("token"):
+        status, body = get.post("/api/policy/apply", {"token": staged["token"]})
+        check(status == 200, "apply accepts the token", body[:120])
+        applied = open(path, "rb").read()
+        check(b"_e2e" in applied, "apply wrote the new bytes")
+        status, body = get.post("/api/policy/apply", {"token": staged["token"]})
+        check(status == 400, "the token is single-use")
+        backup = json.loads(body).get("backup", "") if status == 400 else ""
+    status, body = get.post("/api/policy/stage", {"file": target, "text": "not json"})
+    check(status == 400, "stage refuses a file that does not parse")
+    time.sleep(0.2)
+    _, audit_body, _ = get("/api/audit")
+    events = json.loads(audit_body)
+    events = events.get("audit", events) if isinstance(events, dict) else events
+    check(any(str(e.get("event", "")).startswith("policy.") for e in events),
+          "applying a policy edit is audited")
+    backups = sorted(os.listdir(os.path.join(root, "evidence/ui/backups"))) if os.path.isdir(
+        os.path.join(root, "evidence/ui/backups")) else []
+    check(bool(backups), "the previous bytes were backed up")
+    if backups:
+        status, body = get.post("/api/policy/revert", {"backup": backups[-1]})
+        check(status == 200, "revert accepts the backup", body[:120])
+    restored = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    check(restored == digest_before, "the file is byte-identical again",
+          "restore from git if this fails: git checkout -- factory/policy/" + target)
+
+    print("\n== pasted diff review ==")
+    diff = ("--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-aws = 'AKIAIOSFODNN7EXAMPLE'\n+aws = os.environ['AWS_KEY']\n")
+    status, body = get.post("/api/review", {"diff": diff, "json": True})
+    check(status == 200, "pasted diff review answers 200")
+    try:
+        report = json.loads(body)
+        check(bool(report), "pasted diff review returns a report", str(report)[:100])
+    except json.JSONDecodeError:
+        check(False, "pasted diff review returns JSON", body[:120])
+
+    if args.skip_jobs:
+        print("\n== jobs skipped (--skip-jobs) ==")
+    else:
+        print("\n== a real job, started from the console and followed to the end ==")
+        status, body = get.post("/api/jobs", {"name": "kpi"})
+        check(status == 202, "starting a job answers 202", body[:120])
+        job = json.loads(body) if status == 202 else {}
+        job_id = job.get("id", "")
+        check(bool(job_id), "the job has an id")
+        state = ""
+        for _ in range(120):
+            status, body, _ = get(f"/api/jobs/{job_id}")
+            if status != 200:
+                break
+            info = json.loads(body)
+            state = info.get("status", "")
+            if state in ("ok", "failed", "timeout"):
+                break
+            time.sleep(0.5)
+        check(state == "ok", f"job {job_id} finished ok", f"status {state!r}")
+        check(bool(info.get("log_url")), "the job reports a fetchable log URL")
+        check(not str(info.get("log_url", "")).startswith("/home"),
+              "the log URL is a console path, not a host path", str(info.get("log_url")))
+        if info.get("log_url"):
+            status, log, _ = get(info["log_url"])
+            check(status == 200 and len(log) > 20, "the job log is served", f"{len(log)} bytes")
+        _, audit_body, _ = get("/api/audit")
+        events = json.loads(audit_body)
+        events = events.get("audit", events) if isinstance(events, dict) else events
+        check(any(job_id in json.dumps(e) for e in events), "the job is in the audit trail")
+        html = check_page(get, f"/jobs?id={job_id}", label="/jobs?id=…")
+        check(job_id in html, "the job log page shows the job it ran")
+
+    print("\n== summary ==")
+    print(f"  {CHECKS[0]} checks, {len(FAILS)} failed")
+    for f in FAILS:
+        print("  -", f)
+    return 1 if FAILS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

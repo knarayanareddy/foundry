@@ -66,16 +66,21 @@ it does:
 └──────────────────┘ └────────────────────────────────────────────────┘
 ```
 
-- **The rail collapses.** The `⇤` button in the rail head (and `[` on the
-  keyboard) toggles between 244px and a 68px icon rail; the choice is stored in
-  `localStorage.foundry.rail` and the layout auto-collapses below 1180px. Under
-  760px the rail leaves the grid entirely and becomes an off-canvas drawer
-  opened by the `☰` in the top bar, closed by Escape, by a click outside it, or
-  by choosing a destination. It is never a row of links across the top.
-- **Groups fold.** The five verbs (Observe, Govern, Operate, Prove, Configure)
-  are native `<details>` elements, so they fold without JavaScript and remember
-  their state per group in `localStorage`; the group holding the current screen
-  is always open.
+- **The rail collapses, and never hides itself.** The `⇤` button in the rail
+  head (and `[` on the keyboard) toggles between 244px and a 68px icon rail. The
+  choice is stored in `localStorage.foundry.rail`, and nothing collapses by
+  viewport width: a rail that folded itself on a 1100px window showed fifteen
+  unlabelled glyphs, which is what "the tabs window is dark and I cannot see any
+  options" looked like in practice.
+- **A collapsed rail peeks.** Hover or keyboard focus expands it back to full
+  width over the canvas (`app[data-rail-peek]`), labels and counts restored. No
+  destination is ever an icon with no name: every link also carries a `title`.
+- **Every group ships open.** The five verbs (Observe, Govern, Operate, Prove,
+  Configure) are native `<details>` elements, so they fold without JavaScript.
+  They arrive open, because a first-time visitor has to be able to read all
+  fifteen destinations without guessing which of five words hides them; the
+  script then folds only the groups a person folded, and never the one holding
+  the current screen.
 - **The top bar is utility, not navigation.** Search (the command palette),
   health pips, theme and density. Nothing here is a destination.
 - **The page header is one `head()` call**: breadcrumb, `h1`, description,
@@ -264,6 +269,40 @@ requires it. On a real host, pass `--host 127.0.0.1` unless the edge is in front
 - traversal → 404; PUT/DELETE/PATCH → 405; `javascript:` links neutralised;
 - every class the screens emit has a rule in `app.css` (checked by hand with a
   class-set diff; a class that renders unstyled is how a theme rots).
+
+## The end-to-end pass
+
+`make e2e` (against a running console) drives the whole surface over HTTP the
+way a browser does, and it exists because two of the bugs below were invisible
+to the unit tests:
+
+```
+make ui                       # one terminal
+PORT=8770 make e2e            # another
+```
+
+It walks every screen, every page tab, every run detail and its four tabs, every
+policy file, then **follows every `href` it rendered** and requires a 200. It
+starts a real job and follows it to `ok`, checks the audit trail, stages →
+applies → reverts a policy edit and requires the file to be byte-identical
+afterwards, and then proves the refusals still refuse: 403 without the guard
+header, 403 cross-origin, 404 for an unknown screen, run, policy file or job,
+405 for PUT/DELETE/PATCH, 400 for an unlisted job parameter, 404 for traversal
+under `/evidence/` and in `?file=`. It also asserts that screens and the API
+agree on how many runs exist. Current score: **1323 checks, 0 failures.**
+
+What it found, and what changed because of it:
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| The rail looked like a dark window with no options | only the current group shipped `open`, so four groups arrived folded and 12 destinations were hidden behind four words | every group ships open; only an explicit fold closes one |
+| The rail auto-collapsed on a normal laptop window and showed bare icons | a width rule collapsed it under 1180px | no width rule; collapsed rail peeks open on hover or focus |
+| `/library/R-005-…` was a dead link from the library table | the router lowercases the path, the slug match did not | case-insensitive slug match, with a test |
+| "Raw ledger" 404'd on the legacy runs | the button rendered whether or not `ledger.jsonl` exists | the link only renders when the file does |
+| `budget.json` could never be saved from the policy editor | the validator demanded a `"policies"` list from a file that is one number and a fraction | per-file required keys; `default_token_budget` treated as a scalar |
+| `?file=` with a path in it silently rendered the first file | the screen fell back instead of refusing | the router 404s an unknown policy file |
+| A run page claimed two `aria-current="page"` | tabs used the same value as the rail | tabs are `aria-current="true"`; `page` belongs to the rail alone |
+| `GET /api/jobs` published `/home/<user>/…` paths | the job projection returned a host path | `log_url` is a console path; the host path stays in `job.json` |
 
 ## What is not here yet
 
