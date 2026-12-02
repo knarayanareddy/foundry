@@ -167,13 +167,21 @@ def apply(root: str, token: str, actor: str = "ui") -> dict:
 
 
 def backups(root: str) -> list[dict]:
+    """Every backup, newest first.
+
+    Newest by modification time, not by name: a backup is named after the sha of
+    the bytes it replaced, so sorting by name ordered them by a hash — the list
+    looked shuffled, and "the newest backup" was whichever hash won.
+    """
     base = os.path.join(root, BACKUP_DIR)
     out = []
-    for name in sorted(os.listdir(base), reverse=True) if os.path.isdir(base) else []:
+    names = os.listdir(base) if os.path.isdir(base) else []
+    for name in names:
         full = os.path.join(base, name)
         out.append({"name": name, "bytes": os.path.getsize(full),
+                    "mtime": os.path.getmtime(full),
                     "file": name.split(".")[0] + ".json"})
-    return out
+    return sorted(out, key=lambda item: item["mtime"], reverse=True)
 
 
 def revert(root: str, backup: str, actor: str = "ui") -> dict:

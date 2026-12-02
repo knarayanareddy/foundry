@@ -141,6 +141,22 @@ def check_page(get: Get, path: str, *, label: str = "", expect_title: str = "") 
     check(current == 1, f"GET {name} marks exactly one rail item", f"found {current}")
     check('name="description"' in html, f"GET {name} has a meta description")
     check('class="topbar"' in html, f"GET {name} has the utility bar")
+    # the session row is shell, not screen: every page carries the same one, it
+    # sits between the topbar and the page, and its figures link to their evidence.
+    tickers = html.count('class="ticker"')
+    check(tickers == 1, f"GET {name} carries exactly one session row", f"found {tickers}")
+    check('role="group" aria-label="Session summary"' in html,
+          f"GET {name} labels the session row")
+    row_at, main_at = html.find('class="ticker"'), html.find('<main class="content"')
+    check(0 < row_at < main_at, f"GET {name} puts the session row above the page",
+          f"row {row_at}, main {main_at}")
+    bar_at = html.find("</header>")
+    check(bar_at < row_at, f"GET {name} puts the session row under the utility bar")
+    row_html = html[row_at:main_at]
+    check('href="/runs"' in row_html and 'href="/evidence"' in row_html,
+          f"GET {name} links the session figures to their evidence")
+    check(row_html.count('class="cell"') >= 7, f"GET {name} shows all eight figures",
+          str(row_html.count('class="cell"')))
     for rx, why in LEAKS:
         m = rx.search(html)
         check(m is None, f"GET {name} has no leak ({why})", (m.group(0)[:60] if m else ""))
@@ -195,6 +211,35 @@ def main() -> int:
         check(groups == 5 and opened == 5, f"GET {path} opens all five nav groups",
               f"{opened} of {groups} open")
         crawl(get, html, path, seen, queue)
+
+    print("\n== the session row says the same thing on every screen ==")
+    rows_seen = {}
+    for path in ("/deck", "/runs", "/models", "/evidence", "/style"):
+        html = check_page(get, path)
+        start = html.find('class="ticker"')
+        rows_seen[path] = html[start:html.find('<main class="content"')]
+    distinct = set(rows_seen.values())
+    check(len(distinct) == 1, "every screen shows the same session figures",
+          f"{len(distinct)} variants")
+    check("read from evidence on this request" in next(iter(distinct)),
+          "the session row states where its figures come from")
+
+    print("\n== the tables pin their heads and remember your row ==")
+    runs_html = check_page(get, "/runs")
+    check('data-select="runs"' in runs_html, "the runs table opts into row bookmarks")
+    check(runs_html.count("data-row=") >= 10, "the runs table gives every row an identity",
+          str(runs_html.count("data-row=")))
+    check("table-wrap scroll" in runs_html, "the runs table scrolls under a pinned head")
+    css = get("/assets/app.css")[1]
+    check(".table-wrap.scroll thead th" in css and "position: sticky" in css,
+          "the stylesheet pins the head of a scrolling table")
+    check('tr[data-selected="true"]' in css, "the stylesheet marks the remembered row")
+    js = get("/assets/app.js")[1]
+    check("foundry.rows" in js and "data-select" in js,
+          "the client remembers which row you were on")
+    style_html = check_page(get, "/style")
+    check("Session row" in style_html and 'data-selected="true"' in style_html,
+          "the design system page shows the session row and the marked row")
 
     print("\n== the default view of a tabbed screen marks its tab ==")
     for path in ("/runs", "/library", "/evidence", "/security"):
@@ -321,9 +366,13 @@ def main() -> int:
         check(status == 200, "apply accepts the token", body[:120])
         applied = open(path, "rb").read()
         check(b"_e2e" in applied, "apply wrote the new bytes")
+        # the backup to revert is the one *this* apply reported, by name. Picking
+        # the newest file in the directory reverted whichever backup sorted last,
+        # which is a different policy file as soon as a second one exists.
+        backup = json.loads(body).get("backup", "") if status == 200 else ""
+        check(bool(backup), "apply names the backup it took", backup)
         status, body = get.post("/api/policy/apply", {"token": staged["token"]})
         check(status == 400, "the token is single-use")
-        backup = json.loads(body).get("backup", "") if status == 400 else ""
     status, body = get.post("/api/policy/stage", {"file": target, "text": "not json"})
     check(status == 400, "stage refuses a file that does not parse")
     time.sleep(0.2)
@@ -332,11 +381,12 @@ def main() -> int:
     events = events.get("audit", events) if isinstance(events, dict) else events
     check(any(str(e.get("event", "")).startswith("policy.") for e in events),
           "applying a policy edit is audited")
-    backups = sorted(os.listdir(os.path.join(root, "evidence/ui/backups"))) if os.path.isdir(
+    on_disk = sorted(os.listdir(os.path.join(root, "evidence/ui/backups"))) if os.path.isdir(
         os.path.join(root, "evidence/ui/backups")) else []
-    check(bool(backups), "the previous bytes were backed up")
-    if backups:
-        status, body = get.post("/api/policy/revert", {"backup": backups[-1]})
+    check(bool(on_disk), "the previous bytes were backed up")
+    check(backup in on_disk, "the reported backup is on disk", backup)
+    if backup:
+        status, body = get.post("/api/policy/revert", {"backup": backup})
         check(status == 200, "revert accepts the backup", body[:120])
     restored = hashlib.sha256(open(path, "rb").read()).hexdigest()
     check(restored == digest_before, "the file is byte-identical again",

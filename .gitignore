@@ -25,6 +25,9 @@ evidence/report.html
 evidence/ui/
 evidence/final/status.html
 evidence/final/runs.html
+# Synthetic checks written by the monitor job. Timestamped machine output: every
+# e2e run would otherwise leave the tree dirty with a file nobody reviews.
+evidence/monitoring/
 
 # research scratch (third-party product screenshots, not ours to ship)
 image-search/
