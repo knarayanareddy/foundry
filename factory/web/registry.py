@@ -51,6 +51,8 @@ DESTINATIONS: tuple[Destination, ...] = (
     Destination("access", "Access", "Govern", "access",
                 "who may run and read this, and what governance protects"),
 
+    Destination("intake", "Open a ticket", "Operate", "plus",
+                "a ticket the gate will accept, written here and held to its rule"),
     Destination("models", "Models & cost", "Operate", "models",
                 "which model runs which stage, and what each stage costs"),
     Destination("library", "Rules & playbooks", "Operate", "library",

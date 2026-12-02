@@ -23,6 +23,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
 
@@ -36,6 +37,13 @@ def check(ok: bool, what: str, detail: str = "") -> bool:
         FAILS.append(f"{what}{(' :: ' + detail) if detail else ''}")
         print(f"  FAIL  {what}{(' :: ' + detail) if detail else ''}")
     return ok
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is a result here, not a step on the way."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 class Get:
@@ -62,6 +70,27 @@ class Get:
                 return res.status, res.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
             return exc.code, exc.read().decode("utf-8", "replace")
+
+    def form(self, path: str, fields: dict, headers: dict | None = None,
+             follow: bool = True):
+        """A urlencoded post, the way a browser sends a form with no script.
+
+        `follow=False` is what a check of a 303 needs: urllib follows the
+        redirect, and the Location of a followed redirect is not in the response
+        it hands back.
+        """
+        data = urllib.parse.urlencode(fields).encode()
+        hdrs = {"Content-Type": "application/x-www-form-urlencoded"}
+        hdrs.update(headers or {})
+        req = urllib.request.Request(self.base + path, data=data, headers=hdrs,
+                                     method="POST")
+        opener = urllib.request.build_opener() if follow else urllib.request.build_opener(
+            _NoRedirect)
+        try:
+            with opener.open(req, timeout=60) as res:
+                return res.status, dict(res.headers), res.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as exc:
+            return exc.code, dict(exc.headers), exc.read().decode("utf-8", "replace")
 
     def raw(self, path: str, method: str, headers: dict | None = None):
         req = urllib.request.Request(self.base + path, method=method, headers=headers or {})
@@ -197,6 +226,7 @@ def main() -> int:
     ap.add_argument("--skip-jobs", action="store_true", help="read-only pass: no job is started")
     args = ap.parse_args()
     get = Get(args.base)
+    post = get
     root = os.getcwd()
 
     print(f"\n== health and static assets ({args.base}) ==")
@@ -438,6 +468,52 @@ def main() -> int:
           f'{quiet.count(chr(34) + "data-id=" + chr(34))} of {nodes_live}')
     status, _junk, _ = get("/map?node=../../etc/passwd")
     check(status == 200, "a traversal in ?node= is still a page", str(status))
+
+    print("\n== opening a ticket from the console ==")
+    status, ticket_html, _ = get("/intake")
+    check(status == 200 and 'name="criteria"' in ticket_html, "the ticket form is served")
+    fields = {"ui": "1",
+              "title": "e2e: a ticket the form wrote",
+              "why": "Written by the end-to-end pass, then removed again.",
+              "criteria": "the first criterion holds\nthe edge case holds too",
+              "must_not_break": "the tree the check found",
+              "allowed": "docs/"}
+    origin = {"Origin": args.base.rstrip("/")}
+    status, _h, body = post.form("/intake", {k: v for k, v in fields.items() if k != "ui"},
+                                 {})
+    check(status == 403, "a form without an Origin header is refused", str(status))
+    status, _h, bad = post.form("/intake", {**fields, "criteria": ""}, origin)
+    check(status == 400 and "criterion" in bad,
+          "a ticket with no criterion is refused before anything is written", str(status))
+    status, _h, staged_html = post.form("/intake", fields, origin)
+    token = re.search(r'name="token" value="([0-9a-f]+)"', staged_html)
+    check(status == 200 and bool(token), "the preview stages and says what it would write",
+          str(status))
+    before = sorted(n for n in os.listdir("tickets") if n.endswith(".md"))
+    check(sorted(n for n in os.listdir("tickets") if n.endswith(".md")) == before,
+          "the preview wrote nothing")
+    if token:
+        status, headers, _ = post.form("/intake/apply", {"ui": "1", "token": token.group(1)},
+                                       origin, follow=False)
+        where = headers.get("Location", "")
+        name = where.split("opened=")[-1]
+        path = os.path.join("tickets", name)
+        check(status == 303 and name.endswith(".md"),
+              "applying writes one ticket and redirects to it", f"{status} {where}")
+        check(os.path.isfile(path), "the file is on disk", path)
+        if os.path.isfile(path):
+            written = open(path, encoding="utf-8").read()
+            check(written.startswith("# e2e:"), "the title is the first line")
+            check("- [ ] " in written, "the criteria survived as checkboxes")
+            status, _h, again = post.form("/intake/apply", {"ui": "1", "token": token.group(1)},
+                                          origin)
+            check(status == 400, "the token cannot be spent twice", str(status))
+            status, seen, _ = get(f"/tickets?opened={urllib.parse.quote(name)}")
+            check(status == 200 and name in seen,
+                  "the tickets screen tells you what you just opened")
+            os.remove(path)
+            check(sorted(n for n in os.listdir("tickets") if n.endswith(".md")) == before,
+                  "the tree is as the check found it")
 
     print("\n== refusals ==")
     check(get("/no-such-screen")[0] == 404, "an unknown screen is 404")

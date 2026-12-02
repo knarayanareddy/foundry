@@ -313,17 +313,18 @@ to `SIMPLE_SCREENS` or `SPECIAL_SCREENS` in `app.py`.
 | 05 | **Quality gate** | the contract: what blocks "done", what is flagged, which dispositions clear a finding | - |
 | 06 | **Policy** | admission, budget, paths, stages, tools, read, stage, diff, apply, revert | file switcher on the editor |
 | 07 | **Access** | members, roles, teams, OIDC presence, the files governance protects | - |
-| 08 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | - |
-| 09 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
-| 10 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | - |
-| 11 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored | - |
-| 12 | **Review** | run the first-party pass on the branch, or paste any diff | - |
-| 13 | **Evidence** | every chain, verified before shown; sealed exports; G4 artifacts | Chains / Sealed & live / Decisions |
-| 14 | **Security** | secret patterns, the entropy rule, the allowlist, scan artifacts | Patterns / Allowlist / Scans |
-| 15 | **Setup** | nine steps from clone to working loop, each state checked on this request | - |
-| 16 | **Job log** | the registry of things a button may do, and the audit trail of what it did | - |
+| 08 | **Open a ticket** | a ticket the gate will accept, written here and held to its rule before it lands | - |
+| 09 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | - |
+| 10 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
+| 11 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | - |
+| 12 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored | - |
+| 13 | **Review** | run the first-party pass on the branch, or paste any diff | - |
+| 14 | **Evidence** | every chain, verified before shown; sealed exports; G4 artifacts | Chains / Sealed & live / Decisions |
+| 15 | **Security** | secret patterns, the entropy rule, the allowlist, scan artifacts | Patterns / Allowlist / Scans |
+| 16 | **Setup** | nine steps from clone to working loop, each state checked on this request | - |
+| 17 | **Job log** | the registry of things a button may do, and the audit trail of what it did | - |
 
-| 17 | **Design system** | every component in every state, drawn by the same functions the screens call | tabs / facets / buttons / chips, as samples |
+| 18 | **Design system** | every component in every state, drawn by the same functions the screens call | tabs / facets / buttons / chips, as samples |
 ## Why a run stopped, and what unblocks it
 
 The overview's second panel is not a chart of outcomes; it is a reading of the
@@ -417,6 +418,46 @@ which is the funnel the overview describes in prose: 54 runs, 20 finished, 34
 stopped, and the four causes are the four amber numbers. Reading it that way is
 the point of the screen: the biggest single loss on this factory is not the build
 — it is 26 runs that never got a ticket worth building.
+
+## Writing a ticket
+
+`/intake` is the one form that writes a document, and it exists because of a
+number this console now draws: on the factory it was built against, 13 of 54 runs
+stopped for want of acceptance criteria and 13 more for unanswered design
+questions. Two thirds of everything that needed a person needed a **better
+ticket**, and the console had no way to make one.
+
+- **It is a form, not a JSON API.** `POST /intake` is
+  `application/x-www-form-urlencoded`, which is what a `<form>` sends with the
+  script switched off — the one write in this console that a person may
+  reasonably want to do on a page that has not run a line of JavaScript. The
+  refusal path re-renders the form with everything they typed, because a form
+  that eats your work when it says no is worse than no form.
+- **The rule is imported, not retyped.** `runner.ticket_problems` is the gate's
+  own documentary rule; the form calls it. The form is *stricter* in one place
+  and says so: the gate only checks that `## Acceptance criteria` appears, while
+  the form will not save that heading with nothing checkable under it. Being
+  stricter cannot make the form disagree with the gate; it can only stop a run
+  that the gate would have stopped later, at the price of a whole run.
+- **Nothing is written on the first click.** It stages — the markdown, the
+  verdict, the diff, and one token — and the second click writes. Same machinery
+  as the policy editor: the token is single-use, the file is created with
+  `O_EXCL` so a name that appears in between is refused rather than overwritten,
+  and the write is one line in `evidence/ui/audit.jsonl`.
+- **The number comes from the directory.** `max(ticket-NN on disk) + 1`, so a
+  ticket written by hand in an editor takes part in the same sequence; the slug
+  comes from the title and is stripped to `[a-z0-9-]`, so a title cannot escape
+  `tickets/`.
+- **It does not call the forge.** Your issue tracker will not hear about the file
+  until you open the issue there. That is deliberate: the console has no forge
+  credentials (R-005 in spirit), and a second write path into the queue would
+  drift from the one that owns the labels.
+- **The same editor now edits, with a diff and a backup.** A whitelisted path
+  that already exists is staged against its bytes on disk, applied with a copy in
+  `evidence/ui/backups/`, and restorable — the backup carries the path it came
+  from, so a revert knows where to put the bytes back. Today the whitelist is
+  `factory/policy/*.json` and `tickets/ticket-*.md`; the next two entries are the
+  provider profile and a local secrets file, write-only.
 
 ## The write model
 
