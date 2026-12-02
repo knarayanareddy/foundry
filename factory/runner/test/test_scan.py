@@ -17,6 +17,7 @@ from factory.runner.scan import (
     ScanError,
     ScanReport,
     added_lines,
+    added_lines_with_file,
     main as scan_main,
     scan_diff,
     shannon_entropy,
@@ -145,6 +146,54 @@ class ScannerUnitTests(unittest.TestCase):
         # the shipped allowlist targets test-fixture tokens; ghp_abc... is not
         # one of them, so it must still deny (the allowlist is narrow by design)
         self.assertEqual(len(report.high), 1)
+
+    def test_findings_carry_the_file_they_came_from(self) -> None:
+        """`line 42` with no path is unactionable in a multi-file diff."""
+        lines = added_lines_with_file(SECRET_DIFF)
+        self.assertEqual(lines[0][0], "pulse/digest.py")
+        report = scan_diff(SECRET_DIFF)
+        self.assertEqual(report.findings[0].path, "pulse/digest.py")
+        buf = io.StringIO()
+        with mock.patch("sys.stdin", io.StringIO(SECRET_DIFF)), redirect_stdout(buf):
+            scan_main(["stdin"])
+        self.assertIn("pulse/digest.py", buf.getvalue())
+
+    @staticmethod
+    def _diff_for(path: str) -> str:
+        """SECRET_DIFF re-headed onto `path` (the fixture diff carries no +++)."""
+        return SECRET_DIFF.replace("a/pulse/digest.py b/pulse/digest.py",
+                                   f"a/{path} b/{path}")
+
+    def _allowlist(self, entry: dict) -> str:
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = os.path.join(tmp, "allow.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"entries": [entry]}, fh)
+        return path
+
+    def test_path_scoped_entry_waives_only_inside_that_path(self) -> None:
+        """A waiver names a fixture; it does not blind the pattern."""
+        allow = self._allowlist({"pattern": "ghp_", "reason": "fixture",
+                                 "paths": ["factory/runner/test/test_scan.py"]})
+        inside = scan_diff(SECRET_DIFF, allowlist_path=allow)  # pulse/digest.py
+        self.assertEqual(len(inside.high), 1, "an unrelated path must still deny")
+        waived = scan_diff(self._diff_for("factory/runner/test/test_scan.py"),
+                           allowlist_path=allow)
+        self.assertEqual(waived.high, [])
+        self.assertTrue(waived.findings[0].allowlisted)
+
+    def test_scoped_entry_accepts_globs(self) -> None:
+        allow = self._allowlist({"pattern": "ghp_", "reason": "fixture",
+                                 "paths": ["factory/runner/test/*.py"]})
+        globbed = self._diff_for("factory/runner/test/test_thing.py")
+        self.assertEqual(scan_diff(globbed, allowlist_path=allow).high, [])
+
+    def test_malformed_paths_fail_loud(self) -> None:
+        for bad in ("factory/x.py", [""], [1]):
+            allow = self._allowlist({"pattern": "ghp_", "reason": "r", "paths": bad})
+            with self.assertRaises(ScanError):
+                scan_diff(CLEAN_DIFF, allowlist_path=allow)
 
     def test_cli_exit_codes(self) -> None:
         with mock.patch("sys.stdin", io.StringIO(SECRET_DIFF)):

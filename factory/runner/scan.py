@@ -43,6 +43,7 @@ Exit 0 = clean (or medium-only), 1 = high-confidence secrets found, 2 = usage.
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import math
 import re
@@ -82,6 +83,7 @@ class Finding:
     severity: str            # "high" | "medium"
     where: str               # "line 42" style hint from the diff
     masked: str              # NEVER the secret: first 4 chars + length
+    path: str = ""           # the file the line came from (multi-file diffs)
     allowlisted: bool = False
     reason: str = ""         # allowlist reason when allowlisted
 
@@ -119,25 +121,39 @@ def shannon_entropy(text: str) -> float:
     return -sum((c / length) * math.log2(c / length) for c in counts.values())
 
 
-def added_lines(diff_text: str) -> list[tuple[int, str]]:
-    """`(approx line no, content)` for every ADDED line in a unified diff.
+def added_lines_with_file(diff_text: str) -> list[tuple[str, int, str]]:
+    """`(path, approx line no, content)` for every ADDED line in a diff.
 
-    Hunk headers (`@@ -a,b +c,d @@`) seed the line counter so findings can
-    point at a real location without parsing the whole file.
+    The path comes from the `+++ b/<path>` header, so a finding can name the
+    file it is in — `line 42` alone is unactionable in a 100-file diff — and so
+    the allowlist can be scoped to a path instead of waiving a pattern
+    globally. Hunk headers seed the line counter as before.
     """
-    out: list[tuple[int, str]] = []
+    out: list[tuple[str, int, str]] = []
     lineno = 0
+    path = ""
     for raw in diff_text.splitlines():
+        if raw.startswith("diff --git "):
+            # `diff --git a/x b/x` — the only path hint when a diff carries no
+            # `+++` header (a hand-written or truncated patch, e.g. in tests).
+            parts = raw.split(" ")
+            if len(parts) >= 4:
+                path = re.sub(r"^[ab]/", "", parts[3].strip())
+            continue
+        if raw.startswith("+++ "):
+            target = raw[4:].strip()
+            path = "" if target == "/dev/null" else re.sub(r"^[ab]/", "", target)
+            continue
+        if raw.startswith("--- "):
+            continue
         if raw.startswith("@@"):
             m = re.search(r"\+(\d+)", raw)
             if m:
                 lineno = int(m.group(1)) - 1
             continue
-        if raw.startswith("+++") or raw.startswith("---"):
-            continue
         if raw.startswith("+"):
             lineno += 1
-            out.append((lineno, raw[1:]))
+            out.append((path, lineno, raw[1:]))
         elif raw.startswith("-"):
             continue  # removals are not new exposure
         else:
@@ -145,7 +161,12 @@ def added_lines(diff_text: str) -> list[tuple[int, str]]:
     return out
 
 
-def _load_allowlist(path: str | None) -> list[tuple[re.Pattern, str]]:
+def added_lines(diff_text: str) -> list[tuple[int, str]]:
+    """`(approx line no, content)` for every ADDED line — path-free view."""
+    return [(lineno, text) for _, lineno, text in added_lines_with_file(diff_text)]
+
+
+def _load_allowlist(path: str | None) -> list[tuple[re.Pattern, str, tuple[str, ...]]]:
     if not path:
         return []
     try:
@@ -160,8 +181,12 @@ def _load_allowlist(path: str | None) -> list[tuple[re.Pattern, str]]:
     for entry in entries:
         if not isinstance(entry, dict) or not entry.get("pattern") or not entry.get("reason"):
             raise ScanError(f"scan allowlist entry needs 'pattern' and 'reason': {entry!r}")
+        paths = entry.get("paths", [])
+        if not isinstance(paths, list) or any(not isinstance(g, str) or not g for g in paths):
+            raise ScanError(f"scan allowlist 'paths' must be a list of non-empty globs: {entry!r}")
         try:
-            out.append((re.compile(str(entry["pattern"])), str(entry["reason"])))
+            out.append((re.compile(str(entry["pattern"])), str(entry["reason"]),
+                        tuple(paths)))
         except re.error as exc:
             raise ScanError(f"scan allowlist pattern invalid: {exc}") from exc
     return out
@@ -175,7 +200,7 @@ def scan_diff(diff_text: str, allowlist_path: str | None = None) -> ScanReport:
     """Scan a unified diff; high = known token shape, medium = entropy."""
     allowlist = _load_allowlist(allowlist_path)
     report = ScanReport()
-    for lineno, line in added_lines(diff_text):
+    for path, lineno, line in added_lines_with_file(diff_text):
         report.lines_scanned += 1
         where = f"line {lineno}"
         matched_rule = None
@@ -196,11 +221,16 @@ def scan_diff(diff_text: str, allowlist_path: str | None = None) -> ScanReport:
         if severity is None:
             continue
         finding = Finding(rule=matched_rule or "?", severity=severity, where=where,
-                          masked=_mask(secret))
-        for pattern, reason in allowlist:
-            if pattern.search(line):
-                finding.allowlisted, finding.reason = True, reason
-                break
+                          masked=_mask(secret), path=path)
+        for pattern, reason, paths in allowlist:
+            if not pattern.search(line):
+                continue
+            # A scoped entry waives only inside the listed paths: the point of
+            # the allowlist is to name a fixture, not to blind a pattern.
+            if paths and not any(fnmatch.fnmatchcase(path, glob) for glob in paths):
+                continue
+            finding.allowlisted, finding.reason = True, reason
+            break
         report.findings.append(finding)
     return report
 
@@ -321,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
               f"{sum(1 for f in report.findings if f.allowlisted)} allowlisted")
         for f in report.findings:
             tag = "ALLOWLISTED" if f.allowlisted else f.severity.upper()
-            print(f"  [{tag}] {f.rule} @ {f.where} {f.masked}"
+            print(f"  [{tag}] {f.rule} @ {f.path or '?'} {f.where} {f.masked}"
                   + (f" ({f.reason})" if f.allowlisted else ""))
         for obligation in obligations:
             print(f"  obligation: {obligation}")
