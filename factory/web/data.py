@@ -145,12 +145,156 @@ def run_detail(root: str, run_id: str) -> dict | None:
         full = os.path.join(run_dir, name)
         if os.path.isfile(full):
             artifacts.append({"name": name, "bytes": os.path.getsize(full)})
-    return {"summary": s, "trace": trace, "steps": steps,
+    attention = s.get("attention") or _attention_from_log(run_dir)
+    return {"summary": s, "trace": trace, "steps": steps, "attention": attention,
             "ledger_ok": ledger_ok, "ledger_problems": ledger_problems,
             "ledger_entries": ev.ledger_entries[-12:],
             "journal_problems": ev.journal_problems,
             "artifacts": artifacts, "run_dir": run_dir,
             "text": replay.render(ev)}
+
+
+# ----------------------------------------------------------------------
+# why runs stop
+# ----------------------------------------------------------------------
+# The runner records a stop as one or more `attention` lines in the journal
+# (replayed into `summary()["attention"]`), each beginning with the outcome,
+# e.g. `agent-needs-help: local checks failed before push:`. Those lines are
+# the evidence. The rules below are a *reading* of them: ordered
+# most-specific-first, and deliberately few. A line that matches nothing comes
+# back as `other` with its own text attached — never folded into a neighbour,
+# never dropped, because a rollup that hides the unexplained ones is worse
+# than no rollup at all.
+#
+# `action` says what a person does next, in the imperative. It is written here,
+# beside the rule that recognises the cause, so the two cannot drift apart.
+REASONS: tuple[tuple[str, str, str, tuple[str, ...], str], ...] = (
+    ("criteria", "No acceptance criteria",
+     "the gate has nothing to grade against",
+     ("acceptance criteria",),
+     "Add a `## Acceptance criteria` section to {ticket}, then re-label it "
+     "`ready-for-agent`."),
+    ("questions", "Open design questions",
+     "the investigation gate stopped before anything was built",
+     ("open design questions", "open questions that decide"),
+     "Answer the open questions in {ticket} — the gate will not guess — then "
+     "re-label it `ready-for-agent`."),
+    ("checks", "Checks failed",
+     "local checks have to pass before a push",
+     ("local checks failed", "checks failed", "ci is red", "ci red"),
+     "Fix the failing check, then re-label {ticket}. The run log quotes the "
+     "exact failure."),
+    ("budget", "Budget exhausted",
+     "the run stopped charging before the build",
+     ("budget exhausted", "exceeded before build"),
+     "Raise the limit in `budget.json` (Policy screen, stage then apply) or cut "
+     "the ticket's scope, then re-label {ticket}."),
+    ("scope", "Outside allowed files",
+     "a change outside the ticket's file list stops before push",
+     ("allowed files",),
+     "Widen `## Allowed files` in {ticket} or split the change, then re-label "
+     "it."),
+    ("stall", "A fix round stalled",
+     "a round that produces no diff only burns the budget",
+     ("no diff", "stall rule", "stalled"),
+     "Say what the fix should be in {ticket}; another round will not find it."),
+    ("review", "Review missing on the head",
+     "a pending, skipped or failed review is never treated as clean",
+     ("review is missing", "review pending", "review failed", "review timed out",
+      "qodo"),
+     "Get a completed review on the head commit, then re-label {ticket}."),
+)
+
+_ORDER = {key: i for i, (key, *_rest) in enumerate(REASONS)}
+
+
+def _next_step(key: str) -> str:
+    for row in REASONS:
+        if row[0] == key:
+            return row[4]
+    return ""
+
+
+def _attention_from_log(run_dir: str) -> list[str]:
+    """Older runs predate the journal. Their `run-log.md` records the same stop
+    under `**finish**` — the very line the run page displays — so the rollup
+    reads it instead of calling an old stop unstated."""
+    try:
+        with open(os.path.join(run_dir, "run-log.md"), encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return []
+    out = []
+    for line in text.splitlines():
+        mark = "**finish**:"
+        at = line.find(mark)
+        if at >= 0:
+            said = line[at + len(mark):].strip()
+            if said:
+                out.append(said)
+    return out[-1:]
+
+
+def stop_lines(root: str, row: dict) -> list[str]:
+    """The stop lines for one board row: the journal's `attention` when it has
+    any, the run-log's `**finish**` line for runs older than the journal."""
+    if row.get("attention"):
+        return list(row["attention"])
+    return _attention_from_log(os.path.join(root, "evidence", "runs", row["run_id"]))
+
+
+def stop_reason(attention: list[str] | None, *, ticket: object = None,
+                budget_status: str = "", outcome: str = "") -> dict:
+    """Read one run's stop lines. Pure: the same lines in, the same group out."""
+    lines = [str(a) for a in (attention or []) if str(a).strip()]
+    subject = f"ticket #{ticket}" if ticket is not None else "the ticket"
+    joined = " ".join(lines).lower()
+    key = ""
+    for k, _lab, _nt, needles, _act in REASONS:
+        if any(needle in joined for needle in needles):
+            key = k
+            break
+    if not key and (budget_status or "").lower() == "exceeded":
+        key = "budget"
+    if not key:
+        key = "other" if lines else "unstated"
+    meta = next((r for r in REASONS if r[0] == key), None)
+    if meta:
+        label, note = meta[1], meta[2]
+    elif key == "unstated":
+        label, note = ("Unstated", "the journal stops without an attention line")
+    else:
+        label, note = ("Unclassified", "the journal says it stopped, in its own words")
+    action = (_next_step(key).replace("{ticket}", subject)
+              or (f"Read the run log before re-labelling {subject}: the stop has no "
+                  "recorded cause." if key == "unstated" else
+                  f"Read the run log, which is the evidence, then re-label {subject}."))
+    return {"key": key, "label": label, "note": note, "action": action,
+            "evidence": lines[0] if lines else ""}
+
+
+def stop_reasons(root: str = ".") -> dict:
+    """Group every run that needs a person by cause, newest run first inside a
+    group and biggest group first. Nothing is estimated: the counts are rows."""
+    board = runs(root)
+    groups: dict[str, dict] = {}
+    for row in board["runs"]:
+        if "needs-help" not in (row.get("outcome") or ""):
+            continue
+        read = stop_reason(stop_lines(root, row), ticket=row.get("ticket"),
+                           budget_status=row.get("budget_status") or "",
+                           outcome=row.get("outcome") or "")
+        g = groups.setdefault(read["key"], {"key": read["key"], "label": read["label"],
+                                            "note": read["note"], "action": read["action"],
+                                            "count": 0, "runs": [], "tickets": []})
+        g["count"] += 1
+        g["runs"].append({"run_id": row["run_id"], "ticket": row.get("ticket")})
+        if row.get("ticket") is not None and row["ticket"] not in g["tickets"]:
+            g["tickets"].append(row["ticket"])
+    items = sorted(groups.values(), key=lambda g: (-g["count"], _ORDER.get(g["key"], 99)))
+    return {"total": sum(g["count"] for g in items), "groups": items,
+            "unreadable": list(board["skipped"]),
+            "unexplained": [g["key"] for g in items if g["key"] in ("other", "unstated")]}
 
 
 def recent_events(root: str = ".", limit: int = 14) -> list[dict]:

@@ -69,6 +69,15 @@ def board(root: str) -> dict:
         "no_chain": t["without_chain"], "chains_verified": chained,
         "chains_total": len(rows), "unreadable_run_dirs": len(machine["skipped"]),
     }
+    # The same grouping the overview draws, so "why is a third of the board
+    # stuck" is one call rather than one call per run.
+    roll = data.stop_reasons(root)
+    out["stop_reasons"] = {
+        "total": roll["total"],
+        "groups": [{"cause": g["key"], "label": g["label"], "runs": g["count"],
+                    "tickets": g["tickets"], "next": g["action"]}
+                   for g in roll["groups"]],
+    }
     evals_view = data.evals(root)
     if evals_view.get("error"):
         out["evals"] = {"error": evals_view["error"]}

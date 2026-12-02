@@ -152,6 +152,18 @@ class ReadToolTests(unittest.TestCase):
         self.assertEqual(body["spend_usd"], totals["cost_usd"])
         self.assertIn("evals", body)
 
+    def test_the_board_says_why_runs_are_stuck_in_the_same_call(self) -> None:
+        from factory.web import data
+        body = payload(self.client.tool(14, "foundry_board"))
+        roll = body["stop_reasons"]
+        self.assertEqual(roll["total"], body["needs_help"])
+        self.assertEqual(sum(g["runs"] for g in roll["groups"]), roll["total"])
+        self.assertEqual([g["cause"] for g in roll["groups"]],
+                         [g["key"] for g in data.stop_reasons(ROOT)["groups"]])
+        for group in roll["groups"]:
+            self.assertTrue(group["label"] and group["next"])
+            self.assertTrue(all("\n" not in str(t) for t in group["tickets"]))
+
     def test_the_run_list_narrows_like_the_tab_does(self) -> None:
         everything = payload(self.client.tool(11, "foundry_runs", {"limit": 100}))
         done = payload(self.client.tool(12, "foundry_runs", {"tab": "done", "limit": 100}))

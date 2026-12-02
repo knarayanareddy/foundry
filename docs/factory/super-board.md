@@ -311,9 +311,13 @@ instinct, so it only needs to be pointed at the map's node ids.
 
 The plan I would defend, smallest first:
 
-1. **6.2 + 6.3 together** (half a day): stop-reason grouping in `data.py`, rolled
-   up on the deck, and an unblock line on run detail. It changes what an operator
-   knows, immediately, and needs no new visual vocabulary.
+1. **6.2 + 6.3 together** — **done.** `data.stop_reasons()` groups the stopped
+   runs by cause; the overview rolls them up with a next step per cause; the runs
+   list names the cause on each stuck row; a stopped run's page opens with
+   `What this run needs` and the exact thing that unblocks it. The reading also
+   rides on the MCP board call. On this evidence directory: 34 stuck runs, four
+   causes — 13 no acceptance criteria, 13 open design questions, 4 failed checks,
+   4 exhausted budgets.
 2. **6.4** (an hour): the screens registry plus the test.
 3. **6.1** (two days): the map screen over the registry from step 2, with dialogs,
    dim-search and `#node` deep links; canvas explicitly out of scope.

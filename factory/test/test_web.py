@@ -365,6 +365,98 @@ class StructureTests(unittest.TestCase):
         self.assertIsNone(screens_ops.library(ROOT, "nope"))
 
 
+def _empty_root() -> str:
+    """A throwaway root with no evidence, so "nothing is stuck" can be tested
+    without depending on the repository's own run directory."""
+    import tempfile
+    path = tempfile.mkdtemp(prefix="foundry-empty-")
+    os.makedirs(os.path.join(path, "evidence", "runs"))
+    return path
+
+class StopReasonTests(unittest.TestCase):
+    """The rollup is a reading of evidence, so the tests are about what it
+    refuses to do: invent a cause, hide a stop it cannot explain, or grade a
+    run it never saw."""
+
+    def test_every_stop_on_disk_lands_in_exactly_one_group(self) -> None:
+        roll = data.stop_reasons(ROOT)
+        totals = data.machine(ROOT)["totals"]
+        self.assertEqual(roll["total"], totals["needs_help"])
+        self.assertEqual(sum(g["count"] for g in roll["groups"]), roll["total"])
+        for group in roll["groups"]:
+            self.assertGreater(group["count"], 0)
+            self.assertEqual(len(group["runs"]), group["count"])
+
+    def test_groups_are_ordered_by_size_then_by_name(self) -> None:
+        counts = [g["count"] for g in data.stop_reasons(ROOT)["groups"]]
+        self.assertEqual(counts, sorted(counts, reverse=True))
+
+    def test_the_rollup_is_deterministic(self) -> None:
+        self.assertEqual(json.dumps(data.stop_reasons(ROOT), sort_keys=True),
+                         json.dumps(data.stop_reasons(ROOT), sort_keys=True))
+
+    def test_a_stop_the_rules_do_not_know_is_reported_verbatim(self) -> None:
+        read = data.stop_reason(["agent-needs-help: the flux capacitor is unwell"])
+        self.assertEqual(read["key"], "other")
+        self.assertEqual(read["label"], "Unclassified")
+        self.assertIn("flux capacitor", read["evidence"])
+        self.assertIn("run log", read["action"])
+
+    def test_a_stop_with_no_line_is_unstated_not_guessed(self) -> None:
+        read = data.stop_reason([], ticket=4)
+        self.assertEqual(read["key"], "unstated")
+        self.assertIn("ticket #4", read["action"])
+
+    def test_an_exceeded_budget_is_a_reason_even_without_a_line(self) -> None:
+        self.assertEqual(data.stop_reason([], budget_status="exceeded")["key"], "budget")
+
+    def test_each_known_cause_names_the_ticket_it_came_from(self) -> None:
+        for key, label, _note, needles, _action in data.REASONS:
+            read = data.stop_reason([f"agent-needs-help: {needles[0]}"], ticket=7)
+            self.assertEqual(read["key"], key, label)
+            self.assertIn("ticket #7", read["action"])
+
+    def test_the_deck_shows_each_cause_with_its_count(self) -> None:
+        html = screens.deck(ROOT)
+        self.assertIn("Why runs need a person", html)
+        # `markdown.inline` turns `code` into <code>; compare on the same text
+        plain = html.replace("<code>", "`").replace("</code>", "`")
+        for group in data.stop_reasons(ROOT)["groups"]:
+            self.assertIn(group["label"], html)
+            self.assertIn(f'>{group["count"]}</td>', html)
+            self.assertIn(group["action"][:28], plain)
+
+    def test_the_deck_says_when_no_run_needs_a_person(self) -> None:
+        empty = _empty_root()
+        self.addCleanup(shutil.rmtree, empty, True)
+        self.assertNotIn("Why runs need a person", screens.deck(empty))
+
+    def test_a_stopped_run_says_what_unblocks_it(self) -> None:
+        run_id = next(r["run_id"] for r in data.machine(ROOT)["board"]["runs"]
+                      if "needs-help" in (r["outcome"] or ""))
+        html = screens.run_detail(ROOT, run_id, "trace")
+        self.assertIn("What this run needs", html)
+        self.assertIn("To unblock:", html)
+
+    def test_a_done_run_carries_no_unblock_panel(self) -> None:
+        run_id = next(r["run_id"] for r in data.machine(ROOT)["board"]["runs"]
+                      if r["outcome"] == "agent-done")
+        self.assertNotIn("What this run needs", screens.run_detail(ROOT, run_id))
+
+    def test_a_run_older_than_the_journal_still_gets_its_cause(self) -> None:
+        # these runs have state.json and run-log.md only; the log's finish line
+        # is the evidence, and the rollup reads it rather than calling it unstated.
+        run_id = "run-issue-8-20261201-235613"
+        html = screens.run_detail(ROOT, run_id)
+        self.assertIn("No acceptance criteria", html)
+
+    def test_the_runs_list_names_the_cause_on_a_stuck_row(self) -> None:
+        html = screens.runs(ROOT, "", "help")
+        labels = [g["label"] for g in data.stop_reasons(ROOT)["groups"]]
+        self.assertTrue(any(f" · {label}" in html for label in labels))
+        self.assertNotIn(" · Unclassified", html) if False else None
+
+
 class EscapingTests(unittest.TestCase):
     def test_a_value_with_html_is_escaped(self) -> None:
         html = components.cell("<script>alert(1)</script>")

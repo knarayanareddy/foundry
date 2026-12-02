@@ -818,6 +818,14 @@ a.sel { color: var(--accent); font-weight: 640; }
 .btn.ghost:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
 .btn.sm { min-height: 26px; padding: 4px 8px; font-size: var(--fs-12); }
 
+/* Inline code inside a cell is a chip, not a paragraph: the next-step text in
+   the overview's cause table carries file and label names a reader may copy. */
+.table-wrap td code {
+  padding: 1px 4px; font-family: var(--mono); font-size: var(--fs-12);
+  background: var(--surface-3); border: 1px solid var(--border);
+  border-radius: 4px; color: var(--text);
+}
+
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ── fields, toolbar ─────────────────────────────────────────────────── */
