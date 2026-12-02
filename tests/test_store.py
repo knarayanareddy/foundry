@@ -54,6 +54,26 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(rows["c"], 1)
         self.assertEqual(self.store.latest_digest().body, "v2")  # type: ignore[union-attr]
 
+    # ---- T1: read-only watermark helper (digest-idempotency spec) --------
+    def test_max_entry_created_at_empty_day_returns_none(self) -> None:
+        self.assertIsNone(self.store.max_entry_created_at("2026-11-01"))
+
+    def test_max_entry_created_at_latest_wins(self) -> None:
+        first = self.store.add_entry("a", entry_date="2026-11-01")
+        second = self.store.add_entry("b", entry_date="2026-11-01")
+        self.store.add_entry("c", entry_date="2026-11-02")  # other day, ignored
+        self.assertEqual(self.store.max_entry_created_at("2026-11-01"),
+                         max(first.created_at, second.created_at))
+
+    def test_max_entry_created_at_lexographic_is_chronological(self) -> None:
+        # Same-format UTC ISO-8601 second-precision stamps compare in the
+        # same order chronologically (pinned per specs/digest-idempotency/plan.md).
+        self.store.add_entry("a", entry_date="2026-11-01")
+        self.store.add_entry("b", entry_date="2026-11-01")
+        stamps = [e.created_at for e in self.store.list_entries("2026-11-01")]
+        self.assertEqual(max(stamps),
+                         self.store.max_entry_created_at("2026-11-01"))
+
 
 if __name__ == "__main__":
     unittest.main()

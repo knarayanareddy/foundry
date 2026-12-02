@@ -1,0 +1,54 @@
+{
+  "description": "Push and merge policy (R-016 + AG1). Guarded paths (governance §3) escalate with visible obligations; merge is denied to everyone, always. The glob list mirrors runner.GUARDED_PATHS — if the two drift, the stricter list wins at review time.",
+  "policies": [
+    {
+      "id": "push.guarded-escalates",
+      "action": "push",
+      "effect": "escalate",
+      "when": {
+        "paths_match": [
+          "pulse/auth.py",
+          "pulse/store.py",
+          "factory/runner/agent.py",
+          "factory/**",
+          ".github/workflows/**",
+          "deploy/**",
+          "LICENSE",
+          "SECURITY.md"
+        ]
+      },
+      "reasons": ["the change touches guarded paths (governance §3) — the trust root"],
+      "obligations": [
+        "list the guarded paths in the PR body and ask for human review",
+        "a green gate is not a substitute for reading them"
+      ]
+    },
+    {
+      "id": "push.plain",
+      "action": "push",
+      "effect": "allow",
+      "when": {
+        "no_paths_match": [
+          "pulse/auth.py",
+          "pulse/store.py",
+          "factory/runner/agent.py",
+          "factory/**",
+          ".github/workflows/**",
+          "deploy/**",
+          "LICENSE",
+          "SECURITY.md"
+        ]
+      },
+      "reasons": ["no guarded paths touched; the push proceeds per R-009 (rollback stated)"]
+    },
+    {
+      "id": "merge.never",
+      "action": "merge_pr",
+      "effect": "deny",
+      "when": {},
+      "reasons": [
+        "AG1: merging is a human act. No role, no profile, and no policy grants the factory merge authority."
+      ]
+    }
+  ]
+}

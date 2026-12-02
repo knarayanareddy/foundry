@@ -1,14 +1,19 @@
-"""Generate a self-contained factory status page -> evidence/final/status.html.
+"""Generate the self-contained factory pages.
 
 Inputs (all optional, degrading gracefully):
 - evidence/runs/*/state.json + run-log.md  (via factory.kpi)
 - evidence/monitoring/*.json               (latest synthetic check)
 
-Output: one HTML file with inline CSS only — no external resources, renders in
-any viewer, and can be opened directly in a browser or dropped onto a page.
+Outputs (both inline CSS only — no external resources, preview-safe):
+- evidence/final/status.html — the KPI page (runs table, monitoring);
+- evidence/report.html       — the G3b evidence report: per-run journal
+  timelines, ledger chain visualization with verify status, budget gauges,
+  dispositions, loop/scan chips, fan-out sweep results (plan-06 G3b; the
+  renderer lives in factory.runner.report so `status --serve` shares it).
 """
 from __future__ import annotations
 
+import argparse
 import json
 import glob
 import os
@@ -17,9 +22,13 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from factory.kpi import collect  # noqa: E402
+from factory.runner.report import render_report  # noqa: E402
 
 OUT_DIR = "evidence/final"
 OUT_PATH = os.path.join(OUT_DIR, "status.html")
+REPORT_PATH = "evidence/report.html"
+RUNS_DIR = "evidence/runs"
+MONITOR_DIR = "evidence/monitoring"
 
 CSS = """
 body{font-family:ui-sans-serif,system-ui,sans-serif;max-width:880px;margin:2rem auto;
@@ -53,8 +62,8 @@ def _kpi_table(k: dict) -> str:
         f"<th>max findings</th></tr>{rows}</table>")
 
 
-def _latest_monitor() -> dict | None:
-    paths = sorted(glob.glob("evidence/monitoring/*.json"))
+def _latest_monitor(monitor_dir: str = MONITOR_DIR) -> dict | None:
+    paths = sorted(glob.glob(os.path.join(monitor_dir, "*.json")))
     if not paths:
         return None
     try:
@@ -78,9 +87,9 @@ def _monitor_card(m: dict | None) -> str:
         f'<small>{checks}</small></div>')
 
 
-def build() -> str:
-    k = collect("evidence/runs")
-    mon = _latest_monitor()
+def build(runs_dir: str = RUNS_DIR, monitor_dir: str = MONITOR_DIR) -> str:
+    k = collect(runs_dir)
+    mon = _latest_monitor(monitor_dir)
     t = k["telemetry"]
     pass_rate = (f"{k['gate_pass_rate'] * 100:.0f}%"
                  if k["gate_pass_rate"] is not None else "n/a")
@@ -125,12 +134,31 @@ weekly loop that consumes this data.</p>
 """
 
 
-def main() -> int:
-    os.makedirs(OUT_DIR, exist_ok=True)
-    html = build()
-    with open(OUT_PATH, "w", encoding="utf-8") as fh:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="status_page",
+        description="Render the KPI status page AND the G3b evidence report "
+                    "(both self-contained). Defaults write evidence/final/"
+                    "status.html and evidence/report.html.")
+    parser.add_argument("--runs-dir", default=RUNS_DIR)
+    parser.add_argument("--monitor-dir", default=MONITOR_DIR)
+    parser.add_argument("--status-out", default=OUT_PATH)
+    parser.add_argument("--report-out", default=REPORT_PATH)
+    args = parser.parse_args(argv)
+
+    os.makedirs(os.path.dirname(os.path.abspath(args.status_out)), exist_ok=True)
+    html = build(args.runs_dir, args.monitor_dir)
+    with open(args.status_out, "w", encoding="utf-8") as fh:
         fh.write(html)
-    print(f"wrote {OUT_PATH} ({len(html)} bytes)")
+    print(f"wrote {args.status_out} ({len(html)} bytes)")
+
+    report_dir = os.path.dirname(os.path.abspath(args.report_out))
+    if report_dir:
+        os.makedirs(report_dir, exist_ok=True)
+    report = render_report(args.runs_dir)
+    with open(args.report_out, "w", encoding="utf-8") as fh:
+        fh.write(report)
+    print(f"wrote {args.report_out} ({len(report)} bytes)")
     return 0
 
 

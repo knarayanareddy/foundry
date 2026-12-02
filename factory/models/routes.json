@@ -1,0 +1,18 @@
+{
+  "routes": [
+    {
+      "stage": "wisdom",
+      "model": "claude-sonnet-4-5",
+      "fallback": "claude-haiku-4-5"
+    },
+    {
+      "stage": "build",
+      "model": "claude-sonnet-4-5"
+    },
+    {
+      "stage": "fix_round",
+      "model": "claude-sonnet-4-5"
+    }
+  ],
+  "notes": "R-010 amendment (plan G1c): stage -> model routing as data. Model ids are Claude CLI slugs; adjust to your account's available models. 'fallback' fires at most once per stage, then the run fails loud (no silent downgrade). Remove this file from a profile to restore single-model behaviour."
+}

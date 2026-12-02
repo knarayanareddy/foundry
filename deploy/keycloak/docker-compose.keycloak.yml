@@ -1,0 +1,46 @@
+# Keycloak for the Foundry realm — reference deployment (R-018).
+#
+# What this IS: a minimal, offline-bootable Keycloak that imports
+# foundry-realm.json on first start, so an operator can stand up the identity
+# half of the platform in one command.
+#
+# What this is NOT: a production hardening guide. No TLS termination, no DB
+# tuning, no HA — those belong with whoever runs the VM/K8s profile this
+# feeds. The realm export is the part that must not drift: realm roles are
+# the R-015 role set (foundry-{admin,operator,approver,viewer}), and the
+# runner's verifier maps exactly those.
+#
+# Usage:
+#   docker compose -f deploy/keycloak/docker-compose.keycloak.yml up -d
+#   # admin console: http://localhost:8080/admin  (admin / change-me, first boot)
+#   # realm:         http://localhost:8080/realms/foundry/.well-known/openid-configuration
+#
+# After first boot, point the runner at it:
+#   factory/.venv/bin/python -m factory.runner.oidc verify token.txt \
+#     --jwks http://localhost:8080/realms/foundry/protocol/openid-connect/certs \
+#     --issuer http://localhost:8080/realms/foundry --audience foundry-runner
+#
+# NOT verified in the Foundry build sandbox (no Docker available there):
+# this compose file was authored against Keycloak 26 and the realm export
+# against the reference Keycloak realm structure. Boot it and confirm before
+# treating the realm as live — the same honesty note as the pg-mem shim.
+
+services:
+  keycloak:
+    image: quay.keycloak.org/keycloak/keycloak:26.0
+    command: ["start-dev", "--import-realm", "--http-port", "8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?set KC_ADMIN_PASSWORD}
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "false"
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./foundry-realm.json:/opt/keycloak/data/import/foundry-realm.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080; echo -e 'GET /health/ready HTTP/1.1\\r\\nhost: localhost\\r\\nconnection: close\\r\\n\\r\\n' >&3; cat <&3 | grep -q '200'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s

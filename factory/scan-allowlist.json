@@ -1,0 +1,13 @@
+{
+  "entries": [
+    {
+      "pattern": "sk-ant-test|sk-test|test-key|fixture-key",
+      "reason": "Test fixtures and self-generated OIDC keys in factory/runner/test/ and tests/ are base64 blobs by design; the scanner must not flag our own test artifacts (R-019). Real keys never match these patterns."
+    },
+    {
+      "pattern": "ghp_x|gho_x|sk-ant-k\\b|GITHUB_TOKEN=ghp_",
+      "reason": "Credential-scrubbing unit tests (test_agent_credentials.py) use obviously fake tokens; allowlisted by reason, reported in the ledger as waived."
+    }
+  ],
+  "notes": "R-019 allowlist: entries carry a pattern and a MANDATORY reason. An allowlisted finding is suppressed from the verdict but still reported (allowlisted: true) in the run's ledger event - the audit trail keeps the fact that something matched and was consciously waived. A malformed allowlist fails the scan loud (ScanError), never silently disables it."
+}

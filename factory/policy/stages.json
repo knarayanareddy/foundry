@@ -1,0 +1,26 @@
+{
+  "description": "Which agent stages a configuration may run (R-016). Deny by default: a stage not listed here is refused at its checkpoint, before the agent is charged. Profiles narrow this further by shipping their own policy dir.",
+  "policies": [
+    {
+      "id": "stage.wisdom",
+      "action": "stage",
+      "effect": "allow",
+      "when": { "stage_is": "wisdom" },
+      "reasons": ["investigation is read-only"]
+    },
+    {
+      "id": "stage.build",
+      "action": "stage",
+      "effect": "allow",
+      "when": { "stage_is": "build" },
+      "reasons": ["build runs on the agent branch, scope-checked against the ticket"]
+    },
+    {
+      "id": "stage.fix-round",
+      "action": "stage",
+      "effect": "allow",
+      "when": { "stage_prefix": "fix_round" },
+      "reasons": ["fix rounds are capped by max_fix_rounds, stall-detected, and budget-gated"]
+    }
+  ]
+}

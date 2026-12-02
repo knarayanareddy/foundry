@@ -114,10 +114,36 @@ working, not a bug. For evidence in the meantime: `make simulate`.
 
 ```bash
 python3 -m factory.runner.runner sweep --stale-hours 2   # label stale runs stuck
+python3 -m factory.runner.runner sweep --parallel 3 --sweep-budget-tokens 300000
+    # G3a (R-025): fan out up to 3 ready tickets concurrently; the global
+    # ceiling caps the sweep's collective spend. Without --parallel, sweep
+    # stays the stuck-job net (factory-stuck.yml calls that mode).
+python3 -m factory.runner.runner manifest --profile k8s --jobs 3
+    # G3a: render 3 parallel k8s tick Jobs (orchestration-level fan-out)
+python3 -m factory.runner.status --port 8765
+    # G3b: read-only evidence server — report at /, raw artifacts under
+    # /evidence/; trusted networks / behind the edge only (governance §10)
+make policy-equivalence
+    # G4b: JSON engine vs the real `opa` over the full equivalence matrix;
+    # artifact -> evidence/live/ (needs the opa binary; exits 2 loudly
+    # without one — a skipped equivalence run is a named gap, never a pass)
+python3 -m factory.shadowaudit --days 7
+    # G4b: audit the shadow week (ledger disagreements + observed window);
+    # artifact -> evidence/live/; exit 0 only READY-FOR-CUTOVER
+make g4-verify
+    # G4 board: parses evidence/live/ artifacts, prints PROVEN/PARTIAL/OPEN
+    # per item with each OPEN item's closing command; exit 0 = loop closed
 python3 -m factory.runner.runner status                  # gate file present?
 make kpi            # (Stage 2) KPI table from evidence/
 make doctor         # environment sanity
 ```
+
+Live-verification (G4) status board: `evidence/live/README.md` (narrative)
+and `make g4-verify` (the machine-checked board — read the artifacts, not
+the prose). What is proven offline (G4b equivalence: 73/73 vs opa v1.4.0),
+the exact commands + acceptance criteria for the infrastructure-bound
+proofs (G4a Keycloak, G4c sandbox, G4d CI scan), and the full last-mile
+procedure live in `docs/factory/g4-last-mile.md`.
 
 ## 7. When something looks wrong
 

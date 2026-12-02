@@ -6,6 +6,17 @@
 **Verdict:** **adopt the tree, don't cherry-pick** — with three defects fixed first
 and one activation step after. Details in §5.
 
+> **Status (this PR — "PR A").** The tree is landed as delivered, with the three
+> defects below fixed: D1 (two delivery notes named an authoring-machine
+> absolute path, so `make ci` could not pass on a fresh clone), D2 (`authz roles`
+> raised `IndexError` instead of printing usage), D3 (the delivery's authz verify
+> line omitted `--owner`, so it printed CANNOT). Each has an adoption test.
+> `make ci` is green: **614 tests** (25 + 557 + 32; 4 skipped), `check-links`
+> and `check-workflows --strict` ok. **Not yet done, by design: PR B** — the live
+> workflow still runs no `--profile`, so budget, policy and the operator-token
+> gate do not guard the path that actually runs (D4). G4a/G4c/G4d remain OPEN and
+> `make g4-verify` exits 1 saying so — that is the honest board, not a failure.
+
 ---
 
 ## 1. What the upgrade actually is
@@ -56,10 +67,12 @@ R-021), **deployment** (profiles, k8s manifests), **agent-side governance**
 **D1 — `make ci` cannot pass on a clean clone (blocks any PR).**
 Two delivery notes link an absolute path from the authoring machine:
 `deliveries/2026-12-02-g3-fanout-evidence-ui-sandbox.md:9` and
-`deliveries/2026-12-02-g4-live-verification-start.md:13` both point at
-`/home/user/factory-research/06-gap-closure-plan.md`. `check-links` resolves
-absolute paths, so `make lint` fails, and `.github/workflows/ci.yml` runs
-`make lint` — the upgrade would land red. (Verified both ways: fails without that
+`deliveries/2026-12-02-g4-live-verification-start.md:13` both pointed at a
+planning-package file under the authoring machine's home directory (an absolute
+`/home/user/…` path). `check-links` resolves absolute paths, so `make lint`
+failed, and `.github/workflows/ci.yml` runs `make lint` — the upgrade would have
+landed red. **Fixed in this PR**: both now say "the planning package outside this
+repo" instead of naming a path that only exists on one machine. (Verified both ways: fails without that
 file, green once a placeholder exists outside the repo.) Fix is two lines:
 reword to a non-link sentence, or drop the reference.
 

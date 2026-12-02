@@ -1,0 +1,30 @@
+{
+  "description": "Admission SHAPE rules (R-016). WHO may open a run is the authz question (R-015, factory/authz/roles.json); this file decides the ticket must follow the template. Anything not allowed here is denied by default.",
+  "policies": [
+    {
+      "id": "admission.template",
+      "action": "admit",
+      "effect": "deny",
+      "when": {
+        "body_missing_sections": ["## Acceptance criteria", "## Must not break"]
+      },
+      "reasons": [
+        "ticket is missing a required template section ('## Acceptance criteria', '## Must not break')"
+      ]
+    },
+    {
+      "id": "admission.conforms",
+      "action": "admit",
+      "effect": "allow",
+      "when": {
+        "body_has_sections": ["## Acceptance criteria", "## Must not break"]
+      },
+      "reasons": [
+        "ticket follows the template"
+      ],
+      "obligations": [
+        "the quality gate still applies: local checks, sealed checks, a completed review, and a human merge"
+      ]
+    }
+  ]
+}

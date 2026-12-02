@@ -48,3 +48,28 @@ for observation.
   even when the quality gate is met.
 - No deploy config in this repo touches secrets; the monitor token lives in the
   forge secret store, referenced by the `monitor` workflow only.
+
+## Runner deployment profiles (`deploy/profiles/`)
+
+The platform transform (§7, `docs/factory/platform-transform.md`) adds
+OpenJCockpit-style deployment profiles for the **factory runner** — one JSON
+file per deployment shape, validated loudly at load (unknown key or profile →
+`ProfileError`, never a silent default):
+
+| Profile | Agent | Forge | Budget | For |
+|---|---|---|---|---|
+| `local` | stub | stub | off | `make simulate`, offline demos — must never need credentials |
+| `ci` | claude | gh | 120k tokens | GitHub Actions (`factory-*.yml`) |
+| `vm` | claude | gh | 120k tokens | systemd/cron on a VM/VPS |
+| `k8s` | claude | gh | 120k tokens | job-per-ticket; cluster owns resource limits |
+
+```bash
+python3 -m factory.runner.runner profiles            # list what ships
+python3 -m factory.runner.runner preflight --profile ci   # is this host ready?
+python3 -m factory.runner.runner tick --profile vm --repo owner/name
+```
+
+The 120k ceiling is the OpenJCockpit+ simulation's `BUDGET` constant (R-014):
+the documented failure it prevents is an agent burning 412k tokens against a
+timeout with no meter. `deploy/**` is guarded-path material — profile changes
+need human review like any deploy config.

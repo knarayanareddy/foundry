@@ -1,0 +1,6 @@
+{
+  "description": "Budget defaults (G3 / R-014). Consumed by profiles and operators; the runner's RunnerConfig.token_budget stays the per-run source of truth. 120k mirrors the OpenJCockpit+ BUDGET constant (engine.ts): the sim's documented failure mode was 412k tokens burned against a 3600 s timeout with no meter.",
+  "default_token_budget": 120000,
+  "budget_warn_fraction": 0.8,
+  "notes": "A run over its ceiling is stopped at the next stage checkpoint (agent-needs-help), not mid-stage; reported usage only — an agent that under-reports is under-counted, and the ledger records what was reported."
+}

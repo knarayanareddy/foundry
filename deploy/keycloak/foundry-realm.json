@@ -1,0 +1,125 @@
+{
+  "realm": "foundry",
+  "displayName": "Foundry — governed agentic delivery factory",
+  "enabled": true,
+  "sslRequired": "all",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "failureFactor": 10,
+  "maxFailureWaitSeconds": 900,
+  "waitIncrementSeconds": 60,
+  "quickCheckLoginMinutes": 30,
+  "minQuickCheckLoginMinutes": 5,
+  "minimumQuickLoginWaitSeconds": 60,
+  "roles": {
+    "realm": [
+      {
+        "name": "foundry-admin",
+        "description": "Foundry administrator: everything the factory can do, including policy changes (R-015/R-016) and registry membership. Implies operator, approver and viewer. Never includes merge: the factory merges nothing (AG1)."
+      },
+      {
+        "name": "foundry-operator",
+        "description": "Foundry operator: ready tickets, run the factory tick, dispatch work. Implies viewer. Cannot decide gates or change policy."
+      },
+      {
+        "name": "foundry-approver",
+        "description": "Foundry approver: decide gate escalations and dispositions. Independent of operator (one role, never both — the OpenJCockpit authorization-model discipline). Implies viewer."
+      },
+      {
+        "name": "foundry-viewer",
+        "description": "Foundry viewer: read-only access to run evidence, the ledger and the status page (view_evidence)."
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "foundry-runner",
+      "name": "Foundry runner (headless service client)",
+      "description": "Service account used by the factory runner on a VM or in CI. Tokens carry realm_access.roles; the runner verifies RS256 (R-018) and maps foundry-* roles onto the R-015 registry. No merge permission exists for any role — merge is a human action, done outside this realm by design.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "frontchannelLogout": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "foundry-runner-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "foundry-runner",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ],
+      "defaultClientScopes": ["roles", "profile", "basic", "email"],
+      "optionalClientScopes": ["offline_access"]
+    },
+    {
+      "clientId": "foundry-dashboard",
+      "name": "Foundry status page / dashboard (public SPA)",
+      "description": "Public client for humans who watch runs and evidence. Standard flow with PKCE; roles are still realm roles (foundry-viewer in practice — the dashboard only reads).",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "bearerOnly": false,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "redirectUris": ["${FOUNDRY_PUBLIC_URL}/*"],
+      "webOrigins": ["${FOUNDRY_PUBLIC_URL}"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${FOUNDRY_PUBLIC_URL}/*"
+      },
+      "protocolMappers": [],
+      "defaultClientScopes": ["roles", "profile", "basic", "email", "web-origins"],
+      "optionalClientScopes": ["offline_access"]
+    }
+  ],
+  "users": [
+    {
+      "username": "foundry-operator-sa",
+      "enabled": true,
+      "serviceAccountClientId": "foundry-runner",
+      "firstName": "Factory",
+      "lastName": "Operator (service account)",
+      "realmRoles": ["foundry-operator"],
+      "requiredActions": []
+    },
+    {
+      "username": "foundry-admin-sa",
+      "enabled": true,
+      "serviceAccountClientId": "foundry-runner",
+      "firstName": "Factory",
+      "lastName": "Admin (service account)",
+      "realmRoles": ["foundry-admin"],
+      "requiredActions": []
+    }
+  ],
+  "accessTokenLifespan": 300,
+  "ssoSessionMaxLifespan": 36000,
+  "offlineSessionMaxLifespan": 86400,
+  "defaultSignatureAlgorithm": "RS256",
+  "internationalizationEnabled": false,
+  "defaultLocale": "en"
+}
