@@ -1,9 +1,17 @@
-"""Read-only evidence server (plan G3b) — `python3 -m factory.runner.status`.
+"""Read-only evidence server (plan G3b) + the dashboard (roadmap 7) —
+`python3 -m factory.runner.status`.
 
-Stdlib `http.server`, no framework, no writes:
+Stdlib `http.server`, no framework, no writes. Every page is computed from the
+evidence on every request, so the view cannot go stale and there is no cache to
+invalidate:
 
-- `GET /`            renders the evidence report live (always fresh from
-                     the run dirs — the report is a view, never a cache);
+- `GET /`            the dashboard: spend, throughput, integrity, eval health,
+                     linked to the run behind each number;
+- `GET /runs`        every run on disk, one row each (the board, unbounded);
+- `GET /runs/<id>`   one run: facts, the verified trace, links to raw evidence;
+- `GET /evals`       the frozen case set scored now, with baseline drift;
+- `GET /report`      the older full evidence report (still the deep dive);
+- `GET /api/...`     the same data as sorted JSON (`board`, `evals`, `run/<id>`);
 - `GET /evidence/<relpath>`
                      serves raw evidence artifacts (journal/ledger/run-log as
                      downloadable text) from under the evidence root;
@@ -27,8 +35,10 @@ import argparse
 import http.server
 import os
 import sys
+import json
 from urllib.parse import unquote, urlsplit
 
+from .. import dashboard as dash
 from .report import render_report
 
 DEFAULT_HOST = "0.0.0.0"   # the preview environment requires a public bind
@@ -89,9 +99,67 @@ class EvidenceHandler(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:  # noqa: N802
         self._read_only("HEAD", head_only=True)
 
+    def _html(self, page: str, head_only: bool) -> None:
+        self._send(200, page.encode("utf-8"), "text/html; charset=utf-8", head_only)
+
+    def _json(self, payload: object, head_only: bool) -> None:
+        body = json.dumps(payload, sort_keys=True, indent=2, default=str) + "\n"
+        self._send(200, body.encode("utf-8"), "application/json; charset=utf-8",
+                   head_only)
+
+    def _not_found(self, what: str, head_only: bool) -> None:
+        self._send(404, f"not found: {what}".encode("utf-8"),
+                   "text/plain; charset=utf-8", head_only)
+
     def _read_only(self, method: str, head_only: bool) -> None:
         path = unquote(urlsplit(self.path).path)
-        if path in ("/", "/index.html", "/report.html"):
+        evidence = self.server.evidence_dir
+
+        # --- dashboard (roadmap 7) ------------------------------------
+        if path in ("/", "/index.html"):
+            try:
+                board = dash.board_view(evidence)
+                evals = dash.eval_view()
+            except OSError as exc:
+                self._send(500, f"dashboard render failed: {exc!r}".encode(),
+                           "text/plain; charset=utf-8", head_only)
+                return
+            self._html(dash.render_home(board, evals), head_only)
+            return
+        if path in ("/runs", "/runs/"):
+            self._html(dash.render_runs(dash.board_view(evidence)), head_only)
+            return
+        if path.startswith("/runs/"):
+            run_id = path[len("/runs/"):].strip("/")
+            view = dash.run_view(evidence, run_id) if run_id else None
+            if view is None:
+                self._not_found(f"run {run_id!r}", head_only)
+                return
+            self._html(dash.render_run(view), head_only)
+            return
+        if path in ("/evals", "/evals/"):
+            self._html(dash.render_evals(dash.eval_view()), head_only)
+            return
+
+        # --- the same data, for scripts -------------------------------
+        if path in ("/api/board.json", "/api/runs.json"):
+            self._json(dash.board_view(evidence), head_only)
+            return
+        if path == "/api/evals.json":
+            self._json(dash.eval_view(), head_only)
+            return
+        if path.startswith("/api/run/"):
+            run_id = path[len("/api/run/"):]
+            run_id = run_id[:-5] if run_id.endswith(".json") else run_id
+            view = dash.run_view(evidence, run_id) if run_id else None
+            if view is None:
+                self._not_found(f"run {run_id!r}", head_only)
+                return
+            self._json(view, head_only)
+            return
+
+        # --- the original surfaces ------------------------------------
+        if path in ("/report", "/report.html"):
             try:
                 page = render_report(self.server.runs_dir).encode("utf-8")
             except OSError as exc:
@@ -114,11 +182,11 @@ class EvidenceHandler(http.server.BaseHTTPRequestHandler):
                     return
                 self._send(200, body, _content_type(full), head_only)
                 return
-            self._send(404, b"not found under the evidence root",
-                       "text/plain; charset=utf-8", head_only)
+            self._not_found("path under the evidence root", head_only)
             return
         self._send(404,
-                   "not found — try / or /evidence/<run>/ledger.jsonl".encode("utf-8"),
+                   "not found — try /, /runs, /evals or "
+                   "/evidence/<run>/ledger.jsonl".encode("utf-8"),
                    "text/plain; charset=utf-8", head_only)
 
     def _drain_body(self) -> None:
@@ -164,6 +232,8 @@ class EvidenceServer(http.server.ThreadingHTTPServer):
                  runs_dir: str | None = None) -> None:
         self.evidence_root = os.path.abspath(evidence_root)
         self.runs_dir = runs_dir or os.path.join(self.evidence_root, "runs")
+        #: the dashboard reads the *root* (it needs runs/, not just runs)
+        self.evidence_dir = os.path.dirname(self.runs_dir)
         super().__init__((host, port), EvidenceHandler)
 
 
@@ -199,8 +269,8 @@ def main(argv: list[str] | None = None) -> int:
                              "it; use 127.0.0.1 for local-only)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--evidence-dir", default="evidence",
-                        help="evidence root (the report reads <root>/runs; "
-                             "raw files serve from <root>)")
+                        help="evidence root (the dashboard and report read "
+                             "<root>/runs; raw files serve from <root>)")
     parser.add_argument("--runs-dir", default=None,
                         help="override the runs dir the report renders from")
     args = parser.parse_args(argv)

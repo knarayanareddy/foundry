@@ -1,7 +1,7 @@
 # Foundry — one command per stage of the loop
 PY ?= python3
 
-.PHONY: help dev test lint ci simulate doctor seed digest digest-stale kpi monitor status-page verify-ledger policy-equivalence shadow-audit g4-verify board eval review protect protect-check clean
+.PHONY: help dev test lint ci simulate doctor seed digest digest-stale kpi monitor status-page dashboard verify-ledger policy-equivalence shadow-audit g4-verify board eval review protect protect-check clean
 
 help:
 	@echo "make dev          run Pulse locally"
@@ -19,6 +19,7 @@ help:
 	@echo "make digest-stale idempotent digest (regenerates only when stale)"
 	@echo "make verify-ledger RUN=<run-id>  verify a run's audit ledger chain"
 	@echo "make status-page  KPI page -> evidence/final/ + evidence report -> evidence/report.html"
+	@echo "make dashboard    read-only dashboard: runs, traces, evals, spend (http://localhost:8765)"
 	@echo "make policy-equivalence  G4b: JSON engine vs real opa -> evidence/live/ artifact (needs opa)"
 	@echo "make shadow-audit        G4b: audit the shadow week -> cutover-gate artifact"
 	@echo "make g4-verify           G4 board: PROVEN/OPEN per item from evidence/live/ artifacts (exit 0 = closed)"
@@ -102,6 +103,12 @@ verify-ledger:
 
 status-page:
 	$(PY) scripts/status_page.py
+
+# The dashboard is a view over evidence, never a second source of truth: same
+# run dirs, same eval cases, same verifiers. Read-only by construction (GET and
+# HEAD; every write method is 405).
+dashboard:
+	$(PY) -m factory.runner.status --port 8765
 
 policy-equivalence:
 	$(PY) scripts/policy_equivalence.py

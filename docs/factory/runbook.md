@@ -138,9 +138,20 @@ python3 -m factory.runner.runner sweep --parallel 3 --sweep-budget-tokens 300000
     # stays the stuck-job net (factory-stuck.yml calls that mode).
 python3 -m factory.runner.runner manifest --profile k8s --jobs 3
     # G3a: render 3 parallel k8s tick Jobs (orchestration-level fan-out)
-python3 -m factory.runner.status --port 8765
-    # G3b: read-only evidence server — report at /, raw artifacts under
-    # /evidence/; trusted networks / behind the edge only (governance §10)
+make dashboard           # read-only dashboard on :8765 (roadmap 7)
+    # `/` is the dashboard: spend (measured, with the estimated share named),
+    # throughput, gate pass rate, evidence integrity, eval health — every
+    # number linked to the run behind it. `/runs` is every run on disk,
+    # `/runs/<id>` one run with its verified trace, `/evals` the frozen cases
+    # scored live with baseline drift, `/report` the older full report, and
+    # `/api/board.json`, `/api/evals.json`, `/api/run/<id>.json` for scripts.
+    # Every page is computed per request from the same artifacts the CLIs read
+    # (no cache, no second source of truth) and every byte is escaped; run ids
+    # are checked against the run list before any path is built.
+    # Read-only by construction: GET/HEAD only, every write method is 405,
+    # nothing served outside the evidence root. No auth beyond the host —
+    # trusted networks or behind the edge only (governance §10).
+    # Same server, direct: `python3 -m factory.runner.status --port 8765`.
 make policy-equivalence
     # G4b: JSON engine vs the real `opa` over the full equivalence matrix;
     # artifact -> evidence/live/ (needs the opa binary; exits 2 loudly
@@ -193,6 +204,8 @@ make board               # the ten-run page: last 10 runs as a table
     # Writes evidence/final/runs.html (gitignored: regenerate it, don't review
     # it) and prints the markdown table. Exit 1 if any chain is broken, so CI
     # can gate on it. `--json` for machines, `--runs N` to widen the window.
+    # The dashboard's `/runs` page is this same collector, unbounded and
+    # linked per run (`make dashboard`).
 python3 -m factory.runner.runner status                  # gate file present?
 make kpi            # (Stage 2) KPI table from evidence/
 make doctor         # environment sanity
