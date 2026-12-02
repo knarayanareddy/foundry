@@ -232,6 +232,7 @@ def runs(root: str = ".", query: str = "", tab: str = "all") -> str:
             num(money(r["cost_usd"])),
             raw(chain_tag(r["ledger"])),
             cell(ago(r["started"]), "dim nowrap"),
+            key=r["run_id"],
         ))
 
     search = (
@@ -261,7 +262,7 @@ def runs(root: str = ".", query: str = "", tab: str = "all") -> str:
               + table(
             [("run", ""), ("outcome", ""), ("rounds", "num"), ("tokens", "num"),
              ("cost", "num"), ("chain", ""), ("started", "")],
-            rows, empty="no runs match this view"), flush=True,
+            rows, empty="no runs match this view", scroll=True, select="runs"), flush=True,
             foot=f"{len(rows)} shown{vsep()}{money(t['cost_usd'])} measured"
              f"{vsep()}{count(t['tokens'])} tokens{vsep()}gate pass {pct(t['gate_pass_rate'])}"),
     ]
@@ -394,7 +395,7 @@ def tickets(root: str = ".") -> str:
         panel("Observed tickets", table(
             [("ticket", ""), ("latest run", ""), ("outcome", ""), ("runs", "num"),
              ("tokens", "num"), ("cost", "num"), ("last activity", "")],
-            rows, empty="no tickets have runs yet"), flush=True,
+            rows, empty="no tickets have runs yet", scroll=True), flush=True,
             foot="one row per ticket number found in evidence/runs/*/state.json"),
         '<div class="grid g2 mt16">',
         panel("Why this is not the queue", (

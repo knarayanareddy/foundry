@@ -49,7 +49,9 @@ it does:
 ┌ rail ────────────┐ ┌ top bar ───────────────────────────────────────┐
 │ ▣ Foundry     ⇤  │ │ ☰  ⌘K  Search or jump to a screen…   ● ok  ◐  ⤢ │
 │                  │ ├────────────────────────────────────────────────┤
-│ + New run        │ │ Factory / Observe / Runs                       │
+│ + New run        │ │ ● evidence session runs 42 done 16 help 26 …  │
+│                  │ ├────────────────────────────────────────────────┤
+│ Observe        ⌄ │ │ Factory / Observe / Runs                       │
 │                  │ │ Runs                            [Simulate]     │
 │ Observe        ⌄ │ │ 36 run directories, 0 unreadable.              │
 │   Overview       │ │ All runs 36 │ Agent-done 14 │ Needs a human 22│
@@ -93,8 +95,17 @@ it does:
 - **The page header is one `head()` call**: breadcrumb, `h1`, description,
   right-aligned actions, tab row. The rail's `::before` rule draws a 2px brand
   letterhead at the top of the content column so the eye lands on the title.
-- **Scrolling happens inside `main.content`**, not on the page body, so the rail
-  and the top bar never move. That is one sticky surface, not three.
+- **The session row sits under the top bar and never changes shape.** Eight
+  figures (runs, done, needs help, gate pass, chains, spend, tokens, evals), each
+  one a link to the evidence behind it, plus one line saying where they came
+  from. It is rendered once per request by `fmt.session` from the same read the
+  top-bar pips use (`FoundryApp.chrome`), so the two cannot disagree; it carries
+  no animation, because a figure that moves makes a reader wait for it. When a
+  probe fails the row keeps its eight cells and the figure becomes a hyphen — a
+  zero we did not measure is the one thing it will not print.
+- **Scrolling happens inside `main.content`**, not on the page body, so the rail,
+  the top bar and the session row never move. That is one sticky surface, not
+  three.
 - **The drawer and the collapsed rail are state on the shell**, not classes
   added by script: `app[data-rail="collapsed"]`, `app[data-drawer="open"]`. With
   JavaScript off you get the full rail and no drawer, which is the readable
@@ -183,6 +194,30 @@ the three levels are distinguishable at a glance and in a photograph. The
 breadcrumb (`Factory / Observe / Runs`) states the same thing in words, which is
 the third channel for anyone who does not see colour.
 
+## Table manners
+
+A dense table is the main artefact of this console, so it follows one set of
+rules wherever it appears.
+
+- **The head pins, the rows move.** A table longer than the screen is wrapped in
+  `.table-wrap.scroll`, which owns the scrollport; the `th` row is `position:
+  sticky` at its top. This is the only way sticky works — inside a wrapper that
+  never scrolls, a sticky head has nothing to stick to, which is why the wrapper
+  scrolls rather than the page. Databricks and Datadog both do this: the columns
+  stay named while you read the fortieth row.
+- **Rows keep your place.** The runs table and the ledger-chain table are marked
+  `data-select`, and every row carries its own `data-row` identity. Clicking a
+  row marks it; the mark lives in `sessionStorage` (`foundry.rows`), so the row
+  you opened is still marked when you come back from its detail page. Clicking
+  it again clears the mark. Clicks on a link or a button inside the row are left
+  alone.
+- **The mark is a bookmark, not a selection.** It is a `data-selected` attribute
+  and a background tint, not `aria-selected`: the console does nothing with it,
+  so announcing it as a selection would tell a screen reader the table is
+  something it is not.
+- **Numbers are right-aligned and tabular**, a missing value is a hyphen, and a
+  long table never grows a second scrollbar inside a panel.
+
 ## Tokens
 
 **One block is the only place a colour or a font family appears.** `:root` holds
@@ -234,6 +269,13 @@ exception: 98 small-capital labels (gate 67, the section above explains why), 13
 status dots and a glued arrow (gate 63, the dot carries state), and 4 em dashes
 inside rendered policy and gate documents. The reflex survivors are deliberate: description lines sit
 under a title, which the gate reads as a heading.
+
+A redesign of this console arrived as a React prototype (see
+`redesign-review.md`). Three of its ideas are now in the build — the session row,
+the pinned table head, the remembered row — and its Formula 1 livery, its racing
+vocabulary and its client-side platform were declined, with the reasons recorded
+in that review. Two thirds of it already existed here, which is the useful part
+of the answer.
 
 ## The fifteen screens
 
@@ -289,9 +331,9 @@ run an arbitrary command. Those stay human acts with human evidence.
 
 ## The client
 
-`assets/app.js` is the whole client, ~250 lines, no framework: theme and density
+`assets/app.js` is the whole client, ~400 lines, no framework: theme and density
 preferences, the command palette, the job side panel, the policy stage → apply
-flow, and pasted-diff review. Every behaviour degrades to a readable page if the
+flow, pasted-diff review, and the row bookmarks described above. Every behaviour degrades to a readable page if the
 script never runs, the palette is server-rendered, the tables are server
 rendered, and a disabled button is still a labelled button.
 
@@ -355,7 +397,7 @@ afterwards, and then proves the refusals still refuse: 403 without the guard
 header, 403 cross-origin, 404 for an unknown screen, run, policy file or job,
 405 for PUT/DELETE/PATCH, 400 for an unlisted job parameter, 404 for traversal
 under `/evidence/` and in `?file=`. It also asserts that screens and the API
-agree on how many runs exist. Current score: **1383 checks, 0 failures.**
+agree on how many runs exist. Every page is also required to carry the same session row between the top bar and the page, and the runs table to pin its head and name each row. Current score: **1948 checks, 0 failures.**
 
 What it found, and what changed because of it:
 
@@ -363,6 +405,7 @@ What it found, and what changed because of it:
 |---|---|---|
 | The rail looked like a dark window with no options | only the current group shipped `open`, so four groups arrived folded and 12 destinations were hidden behind four words | every group ships open; only an explicit fold closes one |
 | The rail auto-collapsed on a normal laptop window and showed bare icons | a width rule collapsed it under 1180px | no width rule; collapsed rail peeks open on hover or focus |
+| The policy round-trip left `budget.json` modified | the harness reverted whichever backup sorted last by filename (a name built from a hash), so it restored a different policy file | revert the backup the apply *reported*; the backups list is now ordered by modification time |
 | `/library/R-005-…` was a dead link from the library table | the router lowercases the path, the slug match did not | case-insensitive slug match, with a test |
 | "Raw ledger" 404'd on the legacy runs | the button rendered whether or not `ledger.jsonl` exists | the link only renders when the file does |
 | `budget.json` could never be saved from the policy editor | the validator demanded a `"policies"` list from a file that is one number and a fraction | per-file required keys; `default_token_budget` treated as a scalar |
