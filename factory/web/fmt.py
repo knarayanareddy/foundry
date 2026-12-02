@@ -9,21 +9,21 @@ from .components import esc, tag
 
 def money(value) -> str:
     if not isinstance(value, (int, float)):
-        return "—"
+        return "-"
     return f"${value:,.2f}" if abs(value) >= 0.10 else f"${value:.4f}"
 
 
 def count(value) -> str:
-    return f"{value:,}" if isinstance(value, int) else "—"
+    return f"{value:,}" if isinstance(value, int) else "-"
 
 
 def pct(value, digits: int = 0) -> str:
-    return "—" if value is None else f"{value * 100:.{digits}f}%"
+    return "-" if value is None else f"{value * 100:.{digits}f}%"
 
 
 def secs(value) -> str:
     if not isinstance(value, (int, float)):
-        return "—"
+        return "-"
     if value < 90:
         return f"{value:.1f}s"
     if value < 5400:

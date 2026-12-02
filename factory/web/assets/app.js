@@ -4,7 +4,7 @@
  * small set of behaviours a console needs and each one degrades to a readable
  * page if the script never runs:
  *
- *   1. rail preferences — theme and density, remembered locally;
+ *   1. chrome preferences — rail collapsed, theme, density, open nav groups;
  *   2. the command palette (⌘K / Ctrl-K) over the server-rendered destinations;
  *   3. buttons that start a *named job* and stream its output into a side panel;
  *   4. the policy editor's two-step stage → diff → apply;
@@ -43,9 +43,61 @@
     return data;
   };
 
-  /* ── 1. theme + density ───────────────────────────────────────────── */
+  /* ── 1. chrome preferences ────────────────────────────────────────── */
   const stored = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
   const store = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
+
+  /* The rail. It never turns into a strip across the top: it collapses to icons,
+     and on a phone it slides in as a drawer. */
+  const app = document.querySelector(".app");
+  const railToggle = $("[data-rail-toggle]");
+  const drawerButton = $("[data-drawer]");
+
+  const setRail = (collapsed) => {
+    if (!app) return;
+    app.dataset.rail = collapsed ? "collapsed" : "open";
+    if (railToggle) {
+      railToggle.setAttribute("aria-expanded", String(!collapsed));
+      railToggle.setAttribute("aria-label", collapsed ? "Expand navigation" : "Collapse navigation");
+    }
+  };
+  if (app) {
+    const remembered = stored("foundry.rail");
+    if (remembered) setRail(remembered === "collapsed");
+    else if (window.innerWidth < 1180) setRail(true);
+  }
+  if (railToggle) {
+    railToggle.addEventListener("click", () => {
+      const collapsed = app.dataset.rail !== "collapsed";
+      setRail(collapsed);
+      store("foundry.rail", collapsed ? "collapsed" : "open");
+    });
+  }
+
+  const setDrawer = (open) => {
+    if (!app) return;
+    if (open) app.dataset.drawer = "open";
+    else delete app.dataset.drawer;
+    if (drawerButton) drawerButton.setAttribute("aria-expanded", String(open));
+  };
+  if (drawerButton) {
+    drawerButton.addEventListener("click", () => setDrawer(app.dataset.drawer !== "open"));
+  }
+  document.addEventListener("click", (event) => {
+    if (!app || app.dataset.drawer !== "open") return;
+    if (event.target.closest(".side") || event.target.closest("[data-drawer]")) return;
+    setDrawer(false);
+  });
+
+  /* Nav groups fold, and remember. The group you are in stays open. */
+  $$(".nav .grp").forEach((group) => {
+    const summary = $("summary", group);
+    if (!summary) return;
+    const key = "foundry.grp." + summary.textContent.trim();
+    const holdsCurrent = !!$('[aria-current="page"]', group);
+    if (!holdsCurrent && stored(key) === "closed") group.open = false;
+    group.addEventListener("toggle", () => store(key, group.open ? "open" : "closed"));
+  });
 
   const theme = stored("foundry.theme");
   if (theme) root.dataset.theme = theme;
@@ -129,6 +181,15 @@
         event.preventDefault();
         palette.classList.contains("on") ? close() : open();
       }
+      if (event.key === "Escape") setDrawer(false);
+      // "[" folds the rail away, the way every console of this shape does.
+      if (event.key === "[" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        const t = event.target;
+        if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+        event.preventDefault();
+        const app = $(".app");
+        if (app) setRail(app.getAttribute("data-rail") === "collapsed" ? "open" : "collapsed");
+      }
     });
   }
 
@@ -191,12 +252,20 @@
         if (key.startsWith("param")) params[key.slice(5).toLowerCase()] = value;
       });
       button.disabled = true;
+      button.classList.add("is-loading");
       try {
         const job = await post("/api/jobs", { name: button.dataset.job, params });
+        button.classList.remove("is-loading");
+        button.classList.add("is-ok");
         watch(job);
       } catch (err) {
+        button.classList.remove("is-loading");
+        button.classList.add("is-error");
         toast(err.message, true);
-        button.disabled = false;
+        setTimeout(() => {
+          button.classList.remove("is-error");
+          button.disabled = false;
+        }, 2200);
       }
     });
   });

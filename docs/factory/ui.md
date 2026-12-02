@@ -3,22 +3,22 @@
 The UI layer for the whole factory. `make ui` → <http://localhost:8770>.
 
 It is not a dashboard bolted onto a CLI. It is the surface a person uses to
-*operate* the factory — see what ran, read the trace, change policy, score the
-evals, review a diff, verify evidence, and set the thing up — while every write
+*operate* the factory, see what ran, read the trace, change policy, score the
+evals, review a diff, verify evidence, and set the thing up, while every write
 goes through a named, audited path.
 
 ## What it is modelled on, and what was taken from each
 
 The layout is not invented. Five products that people operate all day were read
 first, and each contributed one structural decision. Nothing was copied
-visually — no logo, colour or copy — but the *arrangement* is theirs.
+visually, no logo, colour or copy, but the *arrangement* is theirs.
 
 | Product | What was studied | What the console took |
 |---|---|---|
 | **Salesforce Lightning** | `slds` navigation guidelines, the tabs component, global navigation | Two-tier chrome: a global bar, then a page header with breadcrumbs, a title, and **scoped tabs** that never hide the active one. Detail pages put related records in tabs, not in a long column. |
 | **Databricks** | the workspace navigation redesign, the Jobs & Pipelines page | One **left rail**: `+ New`, pinned universal destinations, then grouped product areas. Page = big title → underline tab row (`Jobs & pipelines \| Runs`) → filter strip → dense table with two-line cells. |
 | **Datadog** | the navigation redesign, the `druids` component set | A dark high-contrast rail with a **search pill** ("Go to… ⌘K") and the account block pinned at the bottom; `ProductHeader` = title + tabs + right-aligned controls; **SidePanel** sliding in from the right for a running thing. |
-| **PagerDuty** | the incident detail page | Detail tabs that split one object into several honest views — `Alerts \| Status Updates \| Timeline \| …` — with a secondary strip for filters and paging, and a lifecycle badge instead of a boolean. |
+| **PagerDuty** | the incident detail page | Detail tabs that split one object into several honest views, `Alerts \| Status Updates \| Timeline \| …`, with a secondary strip for filters and paging, and a lifecycle badge instead of a boolean. |
 | **Kong Konnect** | the design-system write-up, `@kong/design-tokens`, `page-layout` | Deep-navy rail with **one filled pill** for the current area; the section title carries an icon and a primary split action on the right; tables have muted semibold headers, two-line name cells, inline chips, and a `1–8 of 42` footer. Tokens are semantic first, component overrides second. |
 
 Three things follow from that reading and are the reason the page looks the way
@@ -26,87 +26,175 @@ it does:
 
 1. **Navigation state is a place, not a menu.** Every screen lives at a URL, the
    rail marks exactly one item `aria-current="page"`, and the command palette is
-   a search over the same destinations — not a second, drifting source of truth.
+   a search over the same destinations, not a second, drifting source of truth.
 2. **Tabs structure a page; segments refine it.** Tabs change *which view of the
    object* you are reading (Trace / Artifacts / Ledger / Budget). Segmented
    controls narrow the rows inside it (All runs / Agent-done / Needs a human /
    No chain). Mixing the two is what makes enterprise UIs feel arbitrary; keeping
    them distinct is what makes them learnable.
 3. **Density is a preference, not a stance.** Comfortable by default, compact on
-   one click, and both light and dark ship — Databricks and Datadog both do this,
+   one click, and both light and dark ship, Databricks and Datadog both do this,
    and operators sit in front of this thing for hours.
-
-## Tokens
-
-Two tiers, as Kong describes it: **semantic** tokens in `:root`
-(`--surface`, `--border`, `--text-3`, `--ok-bg`, `--brand`), then components
-built only from those. `[data-theme="dark"]` overrides the semantic layer and
-nothing else; `[data-density="compact"]` changes `--row` from 44px to 34px and
-one table padding. A new component that reaches past the semantic layer is a
-bug, because that is the only thing keeping dark mode honest.
-
-The rail is the one place with its own palette (`--rail`, `--rail-2`,
-`--rail-text`, `--rail-muted`), since it is inverted in both themes.
 
 ## The shell
 
 ```
-┌ rail ────────────┐ ┌ page header band ─────────────────────────────┐
-│ mark             │ │ Factory / Observe / Runs                      │
-│ ⌘K search pill   │ │ Runs                    [Simulate]  (actions)  │
-│ Observe          │ │ 36 run directories, 0 unreadable.            │
-│  · Overview      │ │ All runs 36 │ Agent-done 14 │ Needs a human 22│
-│  · Runs          │ ├───────────────────────────────────────────────┤
-│  · Tickets       │ │ [filter box]                           36 of 36│
-│ Govern …         │ │ table …                                       │
-│ Operate …        │ │                                               │
-│ Prove …          │ │                                               │
-│ Configure …      │ │                                               │
-│ ● chains ok      │ │                                               │
-│ health chips     │ │                                               │
-│ [theme][density] │ │                                               │
-└──────────────────┘ └───────────────────────────────────────────────┘
+┌ rail ────────────┐ ┌ top bar ───────────────────────────────────────┐
+│ ▣ Foundry     ⇤  │ │ ☰  ⌘K  Search or jump to a screen…   ● ok  ◐  ⤢ │
+│                  │ ├────────────────────────────────────────────────┤
+│ + New run        │ │ Factory / Observe / Runs                       │
+│                  │ │ Runs                            [Simulate]     │
+│ Observe        ⌄ │ │ 36 run directories, 0 unreadable.              │
+│   Overview       │ │ All runs 36 │ Agent-done 14 │ Needs a human 22│
+│   Runs        36 │ ├────────────────────────────────────────────────┤
+│   Tickets     22 │ │ [filter box]                         36 of 36  │
+│ Govern         ⌄ │ │ table …                                        │
+│   Quality gate   │ │                                                │
+│   Policy         │ │                                                │
+│   Access         │ │                                                │
+│ Prove          ⌄ │ │                                                │
+│   Evidence       │ │                                                │
+│   Security       │ │                                                │
+│   Review         │ │                                                │
+│ Configure      ⌄ │ │                                                │
+│   Models & cost  │ │                                                │
+│   Evals          │ │                                                │
+│   Setup          │ │                                                │
+│ ─────────────    │ │                                                │
+│ 22 need help     │ │                                                │
+│ abc12345         │ │                                                │
+└──────────────────┘ └────────────────────────────────────────────────┘
 ```
 
-- The **rail** is fixed and grouped into five verbs — Observe, Govern, Operate,
-  Prove, Configure — so the nav explains the model instead of listing files.
-- The **header band** is one `head()` call: breadcrumb, `h1`, description,
-  right-aligned actions, tab row. It is sticky and bleeds to the content edges,
-  so it reads as a band and not as a floating heading.
-- The **rail footer** states the factory's own health in words
-  (`22 need help`, `chains verified`, `evals 10/10`) plus the build stamp. If a
-  probe throws, the chip says `probes failing` — the chrome never blanks.
+- **The rail collapses.** The `⇤` button in the rail head (and `[` on the
+  keyboard) toggles between 244px and a 68px icon rail; the choice is stored in
+  `localStorage.foundry.rail` and the layout auto-collapses below 1180px. Under
+  760px the rail leaves the grid entirely and becomes an off-canvas drawer
+  opened by the `☰` in the top bar, closed by Escape, by a click outside it, or
+  by choosing a destination. It is never a row of links across the top.
+- **Groups fold.** The five verbs (Observe, Govern, Operate, Prove, Configure)
+  are native `<details>` elements, so they fold without JavaScript and remember
+  their state per group in `localStorage`; the group holding the current screen
+  is always open.
+- **The top bar is utility, not navigation.** Search (the command palette),
+  health pips, theme and density. Nothing here is a destination.
+- **The page header is one `head()` call**: breadcrumb, `h1`, description,
+  right-aligned actions, tab row. The rail's `::before` rule draws a 2px brand
+  letterhead at the top of the content column so the eye lands on the title.
+- **Scrolling happens inside `main.content`**, not on the page body, so the rail
+  and the top bar never move. That is one sticky surface, not three.
+- **The drawer and the collapsed rail are state on the shell**, not classes
+  added by script: `app[data-rail="collapsed"]`, `app[data-drawer="open"]`. With
+  JavaScript off you get the full rail and no drawer, which is the readable
+  fallback.
+
+## Why the tabs are across the top, not down the left
+
+The question came up directly, so it is answered directly, with the evidence.
+
+Databricks was read as a screenshot (`image-search/databricks-workspace-ui-screenshot-left--2.png`):
+a dark left column holding **New**, Workspace, Recents, Catalog, Jobs & Pipelines,
+Compute, and then the page itself, where `Jobs & pipelines | Runs` sits as a
+**horizontal underline tab row under the title**, above a bordered filter strip
+and a dense table. The left column there is workspace navigation, not the page's
+tabs. Salesforce Lightning, Datadog, PagerDuty and Kong Konnect all do the same
+thing: left = where you are in the product, top = which view of this object you
+are reading.
+
+So the console keeps both, and they mean different things:
+
+| Layer | Control | What it changes |
+|---|---|---|
+| Where am I in the product | the rail (collapsible) | the screen |
+| Which view of this object | underline tabs under the title | Trace / Artifacts / Ledger / Budget |
+| Which rows in this view | the segmented control in the strip | All runs / Agent-done / Needs a human / No chain |
+
+What was added for the request behind the question is the affordance the left
+column actually offers in those products: a rail that collapses to icons and
+gets out of the way. That is the "collapsible left side" the answer is, and it
+is real, not a visual impression.
+
+## Tokens
+
+**One block is the only place a colour or a font family appears.** `:root` holds
+the semantic layer (`--surface`, `--border`, `--text-3`, `--ok-bg`, `--brand`,
+the rail's own palette, the swatches); `[data-theme="dark"]` overrides that layer
+and nothing else; `[data-density="compact"]` changes `--row` from 42px to 34px.
+A component that reaches past the semantic layer is a bug.
+
+- **Spacing is a 4px scale.** 2, 4, 8, 12, 16, 20, 24, 28, 32, 40. Nothing else
+  appears in a `padding`, `margin`, `gap` or `inset`, which is why the rhythm
+  survives new panels being added.
+- **Type ramp** `--fs-11 … --fs-27`, body 13px at 1.55, prose 13px at 1.72 with
+  a 72ch measure. Nothing functional is below 11px; 11px is reserved for meta.
+- **Contrast** is checked, not eyeballed: every text/background pair used in the
+  console clears 4.5:1 in both themes (`--text-4` is `#64738a` at 4.82:1, the
+  wordmark glyph is white on `#0b7f6c` at 4.92:1).
+- **Three radii** (10, 7, pill), **two shadows**, **two durations**
+  (130ms, 190ms) on one easing curve, and `prefers-reduced-motion` sets both to
+  zero and removes every transition.
+- **Labels are sentence case.** Table heads, metric labels and nav group labels
+  are the body face one step smaller, not tracked capitals. The single exception
+  is the FOUNDRY wordmark, which is a brand mark.
+
+## The three skills, and which rule drove which decision
+
+Each rule below was applied, not cited. The gate numbers are Hallmark's own.
+
+| Rule | From | Where it landed |
+|---|---|---|
+| One token block; no colour literal in a component | Hallmark gate 48 | the `:root` sweep: rail hover/active/badge states, status swatches, the scrim and the sheen are tokens now (285 literals removed) |
+| Spacing on a 4px scale | Hallmark gate 24b, UI UX Pro Max priority 6 | every `padding`/`margin`/`gap` normalised; 1290 declarations moved onto the scale |
+| Eight states per interactive component | Hallmark | `.btn` carries default, hover, `:focus-visible`, active, `disabled`, `is-loading`, `is-ok`, `is-error` |
+| Never animate `grid-template-columns`; a focus ring does not fade in | Hallmark gates 10a and 15 | the rail snap is instant, the input transition is `border-color` only |
+| No glass over a dialog, no blockquote side stripe | Hallmark gates 29 and 3 | the palette is opaque over a scrim, the quote is a hairline box |
+| Prose measure 45 to 75 characters | Hallmark gate 25, Impeccable | `.prose` and `.doc` are 72ch |
+| No eyebrow label above a heading, no `01/02/03` when order is meaningless | Impeccable hard bans | the old numbered panels are gone; the header band is title first |
+| No cards inside cards; no grey text on a coloured field | Impeccable | `.panel` bodies hold rows and prose, never another panel |
+| Body text 4.5:1, 44px targets, 375/768/1024/1440 | UI UX Pro Max priorities 1, 2, 5 | the responsive block, and the contrast pass measured at 4.82:1 minimum |
+| Motion 150 to 300ms, reduced motion respected | UI UX Pro Max priority 7 | 130/190ms on one curve, plus the reduced-motion block |
+| Meta strings use hairlines, not middle dots | Hallmark gate 63 | `vsep()` in `components.py` draws a 1px rule between facts |
+| Emphasis by size and position, not by accent colour in a heading | Hallmark gate 38iii | the title is one colour; the description sits below at `--text-3` |
+
+Audited with the tools themselves, on 15 rendered screens with the stylesheet
+inlined: **Impeccable `detect`** 56 findings at the start of the pass, 1 at the
+end, and that one is advisory (data carried em dashes). **Hallmark `sloplint`**
+883 fails, 1305 reflex and 169 warnings at the start; 46 fails at the end, all of
+them two recorded exceptions (the wordmark's capitals, the status dot inside a
+chip) or em dashes inside rendered policy and gate documents that the console
+quotes verbatim. The reflex survivors are deliberate: description lines sit
+under a title, which the gate reads as a heading.
 
 ## The fifteen screens
 
 | # | screen | the question it answers | tabs |
 |---|---|---|---|
-| 01 | **Overview** | what is happening now: throughput, spend, gate pass rate, integrity, eval health, readiness | — |
+| 01 | **Overview** | what is happening now: throughput, spend, gate pass rate, integrity, eval health, readiness |, |
 | 02 | **Runs** | every run on disk | All runs / Agent-done / Needs a human / No chain |
 | 02·1 | **Run detail** | one run, verified | Trace / Artifacts / Ledger / Budget |
-| 03 | **Tickets** | which tickets have evidence, and why this is *not* the forge queue | — |
-| 04 | **Quality gate** | the contract: what blocks "done", what is flagged, which dispositions clear a finding | — |
-| 05 | **Policy** | admission, budget, paths, stages, tools — read, stage, diff, apply, revert | file switcher on the editor |
-| 06 | **Access** | members, roles, teams, OIDC presence, the files governance protects | — |
-| 07 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | — |
+| 03 | **Tickets** | which tickets have evidence, and why this is *not* the forge queue |, |
+| 04 | **Quality gate** | the contract: what blocks "done", what is flagged, which dispositions clear a finding |, |
+| 05 | **Policy** | admission, budget, paths, stages, tools, read, stage, diff, apply, revert | file switcher on the editor |
+| 06 | **Access** | members, roles, teams, OIDC presence, the files governance protects |, |
+| 07 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars |, |
 | 08 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
-| 09 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | — |
-| 10 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored | — |
-| 11 | **Review** | run the first-party pass on the branch, or paste any diff | — |
+| 09 | **Monitoring** | synthetic checks, and an honest empty state when they have never run |, |
+| 10 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored |, |
+| 11 | **Review** | run the first-party pass on the branch, or paste any diff |, |
 | 12 | **Evidence** | every chain, verified before shown; sealed exports; G4 artifacts | Chains / Sealed & live / Decisions |
 | 13 | **Security** | secret patterns, the entropy rule, the allowlist, scan artifacts | Patterns / Allowlist / Scans |
-| 14 | **Setup** | nine steps from clone to working loop, each state checked on this request | — |
-| 15 | **Job log** | the registry of things a button may do, and the audit trail of what it did | — |
+| 14 | **Setup** | nine steps from clone to working loop, each state checked on this request |, |
+| 15 | **Job log** | the registry of things a button may do, and the audit trail of what it did |, |
 
 ## The write model
 
 The evidence server (`make dashboard`, port 8765) is read-only by construction.
-The console is not — because "set up all the features" is not a read-only task.
+The console is not, because "set up all the features" is not a read-only task.
 So writes are narrowed to two shapes:
 
 **1. Jobs.** Every button is a name in one registry (`factory/web/jobs.py`) with
 a fixed argv, a timeout, a stated reason, and a `mutating` flag. Parameters
-exist in exactly two places — the preflight profile and the run id — and both
+exist in exactly two places, the preflight profile and the run id, and both
 are validated against whitelists *read from disk* before spawn. There is no
 endpoint that accepts a command, and no `shell=True` anywhere. Every start and
 finish is appended to `evidence/ui/audit.jsonl` with the argv, actor, exit code
@@ -116,11 +204,11 @@ log into a right-hand side panel and offers the full page when it is done.
 **2. Policy edits.** `factory/policy/*.json` is the constitution, so it takes
 three steps, not one:
 
-1. **validate** — parse, check required keys per file, check every entry has an
+1. **validate**, parse, check required keys per file, check every entry has an
    `id` and an effect in the engine's own vocabulary (`allow`, `deny`,
    `escalate`). A file that does not parse cannot be staged.
-2. **stage** — a token is issued with a unified diff; nothing is written.
-3. **apply** — the token is single-use, the file must not have moved since
+2. **stage**, a token is issued with a unified diff; nothing is written.
+3. **apply**, the token is single-use, the file must not have moved since
    staging, the previous bytes are copied to `evidence/ui/backups/`, the file is
    written, and both hashes are audited. Any backup can be reverted, also
    audited.
@@ -133,7 +221,7 @@ run an arbitrary command. Those stay human acts with human evidence.
 `assets/app.js` is the whole client, ~250 lines, no framework: theme and density
 preferences, the command palette, the job side panel, the policy stage → apply
 flow, and pasted-diff review. Every behaviour degrades to a readable page if the
-script never runs — the palette is server-rendered, the tables are server
+script never runs, the palette is server-rendered, the tables are server
 rendered, and a disabled button is still a labelled button.
 
 No CDN, no web fonts, no icon package: the icons are 20 inline `<svg>` paths in
@@ -159,7 +247,7 @@ requires it. On a real host, pass `--host 127.0.0.1` unless the edge is in front
 
 ## Testing
 
-`factory/test/test_web.py` — 50 tests, and most of them are about refusal:
+`factory/test/test_web.py`, 50 tests, and most of them are about refusal:
 
 - every screen is balanced HTML, non-trivial, never double-escapes a component,
   and lights up exactly one rail item;

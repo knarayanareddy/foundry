@@ -23,8 +23,8 @@ def access(root: str = ".") -> str:
         team_rows.append(row(
             cell(team.get("name", "?"), "mono"),
             num(len(roles)),
-            cell(", ".join(r.get("name", "?") for r in roles) or "—", "muted"),
-            cell(", ".join(sorted({r.get("stage", "?") for r in roles})) or "—", "dim mono"),
+            cell(", ".join(r.get("name", "?") for r in roles) or "-", "muted"),
+            cell(", ".join(sorted({r.get("stage", "?") for r in roles})) or "-", "dim mono"),
         ))
     body = [
         head("Access",
@@ -33,16 +33,16 @@ def access(root: str = ".") -> str:
         '<div class="grid g-12" style="margin-top:14px">',
         '<div class="grid" style="gap:14px">',
         panel("Members", table([("handle", ""), ("role", ""), ("", "")], member_rows,
-                               empty="no members — add a handle to factory/authz/roles.json"), flush=True,
+                               empty="no members: add a handle to factory/authz/roles.json"), flush=True,
               foot=f"owner_is_admin: {info['owner_is_admin']}"),
         panel("Teams", table([("team", ""), ("roles", "num"), ("role names", ""), ("stages", "")],
                              team_rows, empty="no teams"), flush=True),
         "</div>",
         '<div class="grid" style="gap:14px">',
         panel("The rule", (
-            '<div class="body muted" style="line-height:1.75;font-size:11.5px">'
+            '<div class="body prose" >'
             "An agent holds no credentials (R-005). It acts through the runner, on a branch, "
-            "under a policy directory. Access here is not a login screen — it is the list of "
+            "under a policy directory. Access here is not a login screen: it is the list of "
             "humans who can authorise work, and the team shapes an agent may be asked to run in."
             "</div>")),
         panel("OIDC", (
@@ -66,8 +66,8 @@ def access(root: str = ".") -> str:
 # ── 07 models & cost ───────────────────────────────────────────────────
 def models(root: str = ".") -> str:
     info = data.models(root)
-    route_rows = [row(cell(r.get("stage", "?"), "mono"), cell(r.get("model", "—"), ""),
-                       cell(r.get("fallback") or "—", "dim"))
+    route_rows = [row(cell(r.get("stage", "?"), "mono"), cell(r.get("model", "-"), ""),
+                       cell(r.get("fallback") or "-", "dim"))
                   for r in info["routes"]]
     rates = info["rates"]
     rate_rows = []
@@ -92,18 +92,18 @@ def models(root: str = ".") -> str:
         ]),
         '<div class="grid g2" style="margin-top:14px">',
         panel("Stage → model", table([("stage", ""), ("model", ""), ("fallback", "")],
-                                     route_rows, empty="no routes.json — single-model behaviour"), flush=True, foot=esc(info["notes"][:180])),
+                                     route_rows, empty="no routes.json: single-model behaviour"), flush=True, foot=esc(info["notes"][:180])),
         panel("Rates", table([("model", ""), ("in / Mtok", "num"), ("out / Mtok", "num")],
-                             rate_rows, empty="no rates — every cost is estimated"), flush=True),
+                             rate_rows, empty="no rates: every cost is estimated"), flush=True),
         "</div>",
         '<div class="grid g2" style="margin-top:14px">',
         panel("Tokens by stage", f'<div class="body">{bars(bar_items)}</div>' if bar_items
               else empty("no per-stage budget recorded in run state")),
         panel("Why the split matters", (
-            '<div class="body muted" style="line-height:1.75;font-size:11.5px">'
+            '<div class="body prose" >'
             "A cost with no calibration is a guess wearing a dollar sign. The runner records "
             "tokens per stage; a rate turns them into money. When a rate is missing the page says "
-            "<em>estimated</em>, and the board's per-done-run figure inherits that label. "
+            "<em>estimated</em>, and the board’s per-done-run figure inherits that label. "
             "Nothing here rounds a guess up into a fact.</div>")),
         "</div>",
     ]
@@ -150,8 +150,8 @@ def library(root: str = ".", slug: str = "", tab: str = "rules") -> str:
         panel("", table([("document", ""), ("lines", "num")], rows,
                         empty="nothing in this set"), flush=True, foot=note),
         panel("Why these are tabs and not a tree",
-              '<div class="body muted" style="line-height:1.75;max-width:86ch">'
-              "Each document is short and is cited by identifier — R-005, the build playbook, the "
+              '<div class="body prose" style="line-height:1.75;max-width:86ch">'
+              "Each document is short and is cited by identifier: R-005, the build playbook, the "
               "quality gate. Three tabs beat a navigation tree for a set this small, and the count "
               "on each tab is the honest size of the set.</div>"),
     ]
@@ -169,20 +169,20 @@ def monitor(root: str = ".") -> str:
             ok = bool(check.get("ok") if "ok" in check else check.get("status") == "ok")
             check_rows.append(row(cell(esc(check.get("name", "?")), "mono"),
                                   raw(tag("pass", "ok") if ok else tag("fail", "bad")),
-                                  cell(str(check.get("ms", check.get("duration_ms", "—")))),
+                                  cell(str(check.get("ms", check.get("duration_ms", "-")))),
                                   cell(esc(check.get("detail", "")), "muted")))
     passed = sum(1 for c in (latest or {}).get("checks", []) or [] if c.get("ok"))
     total = len((latest or {}).get("checks", []) or [])
     body = [
         head("Monitoring",
              "Synthetic checks against the product surface. A monitor that has never run is not "
-             "evidence of health — so the empty state says so.",
+             "evidence of health: so the empty state says so.",
              action=button("Run monitors", "monitor", kind="primary")),
         strip([
             metric("runs recorded", str(info["count"]), "evidence/monitoring/", ""),
-            metric("latest", (latest or {}).get("_file", "—")[:22],
+            metric("latest", (latest or {}).get("_file", "-")[:22],
                    (latest or {}).get("mode", ""), ""),
-            metric("checks", f"{passed}/{total}" if total else "—", "passed",
+            metric("checks", f"{passed}/{total}" if total else "-", "passed",
                    "ok" if total and passed == total else ("warn" if total else "")),
         ]),
         '<div class="grid g-21" style="margin-top:14px">',
@@ -190,7 +190,7 @@ def monitor(root: str = ".") -> str:
                                      check_rows, empty="no checks in the latest artifact"), flush=True),
         panel("Artifacts", table(
             [("file", ""), ("mode", "")],
-            [row(cell(r.get("_file", "?"), "mono dim"), cell(r.get("mode", "—")))
+            [row(cell(r.get("_file", "?"), "mono dim"), cell(r.get("mode", "-")))
              for r in runs] or [], empty="nothing recorded"), flush=True),
         "</div>",
     ]

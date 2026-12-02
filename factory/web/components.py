@@ -39,6 +39,8 @@ _PATHS = {
     "moon": "M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z",
     "density": "M4 7h16M4 12h16M4 17h16",
     "logout": "M9 4H5v16h4M15 8l4 4-4 4M9 12h10",
+    "menu": "M4 7h16M4 12h16M4 17h16",
+    "chevrons": "M14 7l-5 5 5 5",
 }
 
 #: The rail. Order follows the five products' convention: what is happening,
@@ -84,6 +86,15 @@ def esc(value: object) -> str:
     return html.escape("" if value is None else str(value))
 
 
+def vsep() -> str:
+    """A hairline between facts in a meta line, instead of a middle dot."""
+    return '<span class="vsep" aria-hidden="true"></span>'
+
+
+def meta_line(*parts: str) -> str:
+    return vsep().join(p for p in parts if p)
+
+
 def icon(name: str, size: int = 16) -> str:
     path = _PATHS.get(name, _PATHS["runs"])
     return (f'<svg viewBox="0 0 24 24" width="{size}" height="{size}" fill="none" '
@@ -96,16 +107,23 @@ def label_of(slug: str) -> str:
 
 
 def nav(screen: str, counts: dict[str, str] | None = None) -> str:
+    """The rail: five collapsible groups, each a native <details>, so folding a
+    section away is keyboard-usable and works with the script switched off. The
+    group holding the current screen is always open."""
     counts = counts or {}
+    here = {slug: group for group, items in NAV for slug, _l, _i in items}
     out = []
     for group, items in NAV:
-        out.append(f'<div class="grp">{esc(group)}</div>')
+        is_open = here.get(screen) == group
+        out.append(f'<details class="grp"{" open" if is_open else ""}>'
+                   f"<summary><span>{esc(group)}</span></summary>")
         for slug, label, icon_name in items:
             current = ' aria-current="page"' if slug == screen else ""
             badge = counts.get(slug, "")
             badge_html = f'<span class="count">{esc(badge)}</span>' if badge else ""
-            out.append(f'<a href="/{slug}"{current}>{icon(icon_name)}'
+            out.append(f'<a href="/{slug}"{current} title="{esc(label)}">{icon(icon_name)}'
                        f"<span>{esc(label)}</span>{badge_html}</a>")
+        out.append("</details>")
     return "".join(out)
 
 
@@ -120,37 +138,45 @@ def tabs(items: list[tuple[str, str, str]], active: str) -> str:
 
 
 def page(screen: str, content: str, *, pips: str = "", build: str = "") -> str:
-    """The shell. `content` starts with `head(...)`, which renders as the page
-    header band because `.screen-head` bleeds to the content edges."""
+    """The shell: a collapsible rail on the left, a utility bar on top, the page
+    below. `content` starts with `head(...)`, the page header card."""
     return f"""<!doctype html>
 <html lang="en" data-theme="light" data-density="comfortable">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{esc(label_of(screen))} · Foundry</title>
+<title>{esc(label_of(screen))} · Foundry console</title>
+<meta name="description" content="Foundry console: {esc(label_of(screen))}. Every number on this screen is read from evidence on the request that rendered it.">
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body data-screen="{esc(screen)}">
-<div class="app">
-  <aside class="side">
-    <div class="brand">
-      <span class="glyph">F</span>
-      <span><b>FOUNDRY</b><span>software factory</span></span>
+<div class="app" data-rail="open">
+  <aside class="side" id="rail">
+    <div class="side-head">
+      <a class="brand" href="/deck">
+        <span class="glyph" aria-hidden="true">F</span>
+        <span class="name"><b>FOUNDRY</b><span>console</span></span>
+      </a>
+      <button class="rail-toggle" type="button" data-rail-toggle
+              aria-label="Collapse navigation" aria-expanded="true" aria-controls="rail">{icon("chevrons", 14)}</button>
     </div>
-    <button class="search-pill" type="button" data-palette>
-      {icon("search")}<span>Go to…</span><kbd>⌘K</kbd>
-    </button>
     <nav class="nav" aria-label="Primary">{nav(screen)}</nav>
-    <div class="side-foot">
-      {pips or '<span class="pip ok"><em></em>local · offline</span>'}
-      <div class="side-tools">
-        <button class="icon-btn" type="button" data-theme-toggle aria-label="Toggle theme">{icon("sun", 13)} theme</button>
-        <button class="icon-btn" type="button" data-density-toggle aria-label="Toggle density">{icon("density", 13)} density</button>
-      </div>
-      {build}
-    </div>
+    <div class="side-foot">{build}</div>
   </aside>
   <div class="canvas">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" type="button" data-drawer
+              aria-label="Open navigation" aria-controls="rail">{icon("menu", 15)}</button>
+      <button class="search-pill" type="button" data-palette>
+        {icon("search", 14)}<span>Search or jump to…</span><kbd>⌘K</kbd>
+      </button>
+      <span class="spacer"></span>
+      <div class="pips-inline">{pips or '<span class="pip ok"><em></em>local · offline</span>'}</div>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch theme"
+              title="Switch theme">{icon("moon", 14)}</button>
+      <button class="icon-btn" type="button" data-density-toggle aria-label="Switch density"
+              title="Switch density">{icon("density", 14)}</button>
+    </header>
     <main class="content">{content}</main>
   </div>
 </div>
@@ -179,7 +205,7 @@ def head(title: str, sub: str = "", *, action: str = "", crumb: str = "",
          tabbar: str = "", icon_name: str = "") -> str:
     """The header band: breadcrumb, title (+icon), description, actions, tabs.
 
-    The breadcrumb, not a back arrow, is how a detail page says where it sits —
+    The breadcrumb, not a back arrow, is how a detail page says where it sits:
     the pattern all five products use. `crumb` defaults to the title itself.
     """
     trail = crumb or _CRUMBS.get(title, title)
