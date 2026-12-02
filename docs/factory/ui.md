@@ -106,6 +106,21 @@ it does:
 - **Scrolling happens inside `main.content`**, not on the page body, so the rail,
   the top bar and the session row never move. That is one sticky surface, not
   three.
+- **A document is never cached; the stylesheet always is.** Every screen is a
+  reading of the evidence, so HTML is `Cache-Control: no-store`. `app.css` and
+  `app.js` are the same bytes on every request, so they go out with an ETag and
+  `max-age=600, must-revalidate` and revalidate to a 304. Re-fetching 51KB of CSS
+  on every rail click was half of why moving between screens felt blank.
+- **The canvas is painted by the document itself.** `page()` writes the current
+  theme's background as an inline `<style>` ahead of the stylesheet link, so the
+  first frame is ink rather than white. That colour is a deliberate duplicate of
+  `--bg`; a test fails if a theme is retuned without updating it.
+- **The page body cross-fades instead of cutting.** `@view-transition { navigation:
+  auto }` opts into cross-document view transitions with only `main.content`
+  named, so the rail and the session row (identical on both sides) do not animate.
+  Progressive enhancement: a browser without support ignores the block, and
+  reduced motion silences the transition pseudo-elements explicitly, which the
+  global `*` rule cannot reach.
 - **The drawer and the collapsed rail are state on the shell**, not classes
   added by script: `app[data-rail="collapsed"]`, `app[data-drawer="open"]`. With
   JavaScript off you get the full rail and no drawer, which is the readable
@@ -331,11 +346,30 @@ run an arbitrary command. Those stay human acts with human evidence.
 
 ## The client
 
-`assets/app.js` is the whole client, ~400 lines, no framework: theme and density
-preferences, the command palette, the job side panel, the policy stage → apply
-flow, pasted-diff review, and the row bookmarks described above. Every behaviour degrades to a readable page if the
-script never runs, the palette is server-rendered, the tables are server
-rendered, and a disabled button is still a labelled button.
+`assets/app.js` is the whole client, ~450 lines, no framework: theme, density and
+rail preferences, the command palette, the job side panel, the policy
+stage → apply flow, pasted-diff review, and the row bookmarks described above.
+Every behaviour degrades to a readable page if the script never runs, the palette
+is server-rendered, the tables are server rendered, and a disabled button is
+still a labelled button.
+
+Three things about it were learned by using it, not by testing it:
+
+- **A finished job does not reload the page.** It used to reload 900ms after a job
+  exited cleanly, to pick up the new evidence. A three-second job therefore looked
+  like a panel that appeared and then vanished, taking its log with it. The panel
+  now stays, says the page behind it is a reading from before the job, and offers
+  the reload as a button. The same fix removed the timed reload after a policy
+  apply — the editor already holds exactly the bytes on disk, so there is nothing
+  to reload. A revert still reloads, immediately and deliberately, because the
+  file under the editor changed and the restored file is the confirmation.
+- **Preferences are cookies as well as `localStorage`.** `localStorage` is what the
+  script reads; the cookie is what the *server* reads, so `page()` renders
+  `data-theme`, `data-density` and `data-rail` in the first painted frame. Before
+  that, every navigation painted dark-and-open and then corrected itself in front
+  of you, which read as the shell flickering.
+- **No timer calls `location.reload()`.** Both remaining calls are the result of a
+  person clicking something.
 
 No CDN, no web fonts, no icon package: the icons are 20 inline `<svg>` paths in
 `components.py`, so the console works on an air-gapped host.
@@ -397,7 +431,7 @@ afterwards, and then proves the refusals still refuse: 403 without the guard
 header, 403 cross-origin, 404 for an unknown screen, run, policy file or job,
 405 for PUT/DELETE/PATCH, 400 for an unlisted job parameter, 404 for traversal
 under `/evidence/` and in `?file=`. It also asserts that screens and the API
-agree on how many runs exist. Every page is also required to carry the same session row between the top bar and the page, and the runs table to pin its head and name each row. Current score: **1948 checks, 0 failures.**
+agree on how many runs exist. Every page is also required to carry the same session row between the top bar and the page, and the runs table to pin its head and name each row. Current score: **2261 checks, 0 failures.**
 
 What it found, and what changed because of it:
 
@@ -405,6 +439,8 @@ What it found, and what changed because of it:
 |---|---|---|
 | The rail looked like a dark window with no options | only the current group shipped `open`, so four groups arrived folded and 12 destinations were hidden behind four words | every group ships open; only an explicit fold closes one |
 | The rail auto-collapsed on a normal laptop window and showed bare icons | a width rule collapsed it under 1180px | no width rule; collapsed rail peeks open on hover or focus |
+| The job panel vanished 3–5s after Simulate, Score evals or Review | the client called `location.reload()` 900ms after a job exited, throwing away the panel and its log | the panel stays and offers the reload; no timer reloads the page |
+| Moving between screens flashed blank for about half a second | every response was `no-store`, so each navigation re-fetched 51KB of CSS, and the document had no background of its own until it arrived | static assets cached with an ETag, documents still `no-store`, canvas painted inline, page body cross-faded |
 | The policy round-trip left `budget.json` modified | the harness reverted whichever backup sorted last by filename (a name built from a hash), so it restored a different policy file | revert the backup the apply *reported*; the backups list is now ordered by modification time |
 | `/library/R-005-…` was a dead link from the library table | the router lowercases the path, the slug match did not | case-insensitive slug match, with a test |
 | "Raw ledger" 404'd on the legacy runs | the button rendered whether or not `ledger.jsonl` exists | the link only renders when the file does |

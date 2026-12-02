@@ -181,6 +181,58 @@ class StructureTests(unittest.TestCase):
         self.assertIn('<span class="v warn">4/10</span>', missing)
         self.assertIn('<span class="v bad">4/10</span>', broken)
 
+    def test_the_canvas_is_painted_before_the_stylesheet_arrives(self) -> None:
+        """A screen is a full document, so the browser paints as soon as it has
+        one. Without an inline background it paints white first and the console
+        looks like it went blank on every click."""
+        for theme, bg in components._BOOT_BG.items():
+            page = components.page("runs", "<p>x</p>", theme=theme)
+            head = page[:page.index("</head>")]
+            inline = head.index("<style>html{background:")
+            link = head.index('href="/assets/app.css"')
+            self.assertLess(inline, link, theme)
+            self.assertIn(bg, head, theme)
+
+    def test_the_inline_background_is_the_token_it_stands_in_for(self) -> None:
+        """The inline colour is a deliberate duplicate of --bg. If a theme is
+        retuned, this fails rather than flashing the old ink."""
+        css = open(os.path.join(os.path.dirname(__file__), "..", "web", "assets",
+                                "app.css"), encoding="utf-8").read()
+        dark = css.split(":root {")[1].split("--bg:")
+        dark_value = dark[1].split(";")[0].strip()
+        light_block = css.split('[data-theme="light"] {')[1]
+        light_value = light_block.split("--bg:")[1].split(";")[0].strip()
+        self.assertEqual(components._BOOT_BG["dark"], dark_value)
+        self.assertEqual(components._BOOT_BG["light"], light_value)
+
+    def test_the_shell_is_rendered_in_the_state_you_left_it(self) -> None:
+        page = components.page("runs", "<p>x</p>", theme="light", density="compact",
+                               rail="collapsed")
+        self.assertIn('data-theme="light"', page)
+        self.assertIn('data-density="compact"', page)
+        self.assertIn('data-rail="collapsed"', page)
+
+    def test_a_preference_outside_the_allowed_set_is_ignored(self) -> None:
+        """A hand-edited cookie must not be able to put the shell in a state the
+        stylesheet has no rules for."""
+        page = components.page("runs", "<p>x</p>", theme="chartreuse", rail="sideways")
+        self.assertIn('data-theme="dark"', page)
+        self.assertIn('data-rail="open"', page)
+
+    def test_moving_between_screens_is_a_transition_not_a_cut(self) -> None:
+        """Cross-document view transitions, opted into in CSS only: a browser
+        without support ignores it and keeps the fast navigation. Reduced motion
+        has to silence them explicitly — the global rule cannot reach
+        pseudo-elements outside the document tree."""
+        css = open(os.path.join(os.path.dirname(__file__), "..", "web", "assets",
+                                "app.css"), encoding="utf-8").read()
+        self.assertIn("@view-transition { navigation: auto; }", css)
+        self.assertIn("view-transition-name: content", css)
+        self.assertIn("@keyframes vt-in", css)
+        reduce_block = css.split("@media (prefers-reduced-motion: reduce)")[1]
+        self.assertIn("::view-transition-new(content)", reduce_block)
+        self.assertIn("animation: none !important", reduce_block)
+
     def test_a_rule_page_is_reachable_in_lower_case(self) -> None:
         """The router lowercases the path, so /library/R-005 and /library/r-005
         have to resolve to the same document."""
@@ -604,6 +656,61 @@ class ServerTests(unittest.TestCase):
         self.assertIn("figures withheld", row)
         self.assertNotIn("secret", row)
         self.assertEqual(row.count('class="cell"'), 0)
+
+    def test_the_server_reads_the_chrome_from_cookies(self) -> None:
+        code, _, body = self.call("/runs", headers={"Cookie": "foundry_theme=light; "
+                                                             "foundry_rail=collapsed"})
+        self.assertEqual(code, 200)
+        self.assertIn('data-theme="light"', body)
+        self.assertIn('data-rail="collapsed"', body)
+        code, _, body = self.call("/runs", headers={"Cookie": "foundry_theme=violet"})
+        self.assertIn('data-theme="dark"', body)
+
+    def test_a_stylesheet_is_cached_but_a_screen_is_not(self) -> None:
+        """The stylesheet is the same bytes on every request; a screen is a
+        reading of the evidence. Caching the first is what stops the flash,
+        caching the second would show yesterday's numbers as today's."""
+        code, _, body = self.call("/assets/app.css")
+        self.assertEqual(code, 200)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            conn.request("GET", "/assets/app.css")
+            first = conn.getresponse()
+            etag = first.getheader("ETag") or ""
+            cache = first.getheader("Cache-Control") or ""
+            first.read()
+        finally:
+            conn.close()
+        self.assertIn("max-age", cache)
+        self.assertTrue(etag.startswith("W/"))
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            conn.request("GET", "/assets/app.css", headers={"If-None-Match": etag})
+            second = conn.getresponse()
+            self.assertEqual(second.status, 304)
+            second.read()
+        finally:
+            conn.close()
+        code, _, _ = self.call("/runs")
+        self.assertEqual(code, 200)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            conn.request("GET", "/runs")
+            resp = conn.getresponse()
+            self.assertIn("no-store", resp.getheader("Cache-Control") or "")
+            resp.read()
+        finally:
+            conn.close()
+
+    def test_a_finished_job_does_not_reload_the_page_out_from_under_its_panel(self) -> None:
+        """A job that takes three seconds used to reload the page 900ms after it
+        finished, so the panel the person was reading vanished. The panel stays
+        and offers the reload; nothing reloads on a timer."""
+        js = open(os.path.join(os.path.dirname(__file__), "..", "web", "assets",
+                               "app.js"), encoding="utf-8").read()
+        self.assertNotIn("setTimeout(() => location.reload()", js)
+        self.assertIn("Reload this screen", js)
+        self.assertIn("evidence changed", js)
 
     def test_writes_other_than_post_are_405(self) -> None:
         for method in ("PUT", "DELETE", "PATCH"):
