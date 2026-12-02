@@ -16,6 +16,7 @@ import unittest
 from html.parser import HTMLParser
 
 from factory.web import app, components, data, jobs, markdown, policyedit
+from factory.web import fmt as fmt_mod
 from factory.web import screens, screens_ops, screens_proof, screens_setup
 
 ROOT = os.path.abspath(".")
@@ -232,6 +233,24 @@ class StructureTests(unittest.TestCase):
         reduce_block = css.split("@media (prefers-reduced-motion: reduce)")[1]
         self.assertIn("::view-transition-new(content)", reduce_block)
         self.assertIn("animation: none !important", reduce_block)
+
+    def test_every_screen_offers_the_soft_navigation_contract(self) -> None:
+        """The client swaps exactly three regions. If a screen drops one of them
+        the swap cannot happen and the client falls back to a real navigation —
+        correct, but slow. This keeps the contract checkable from Python."""
+        for name, builder in SCREENS.items():
+            with self.subTest(screen=name):
+                page = components.page(name, builder(ROOT), pips="", build="",
+                                       session=fmt_mod.session(data.machine(ROOT), None))
+                self.assertIn('<main class="content">', page)
+                self.assertIn('id="session"', page)
+
+    def test_the_client_never_navigates_without_a_fallback(self) -> None:
+        js = open(os.path.join(os.path.dirname(__file__), "..", "web", "assets",
+                               "app.js"), encoding="utf-8").read()
+        self.assertIn("location.assign(href)", js)          # the honest fallback
+        self.assertIn("startViewTransition", js)
+        self.assertIn("X-Foundry-Soft", js)
 
     def test_a_rule_page_is_reachable_in_lower_case(self) -> None:
         """The router lowercases the path, so /library/R-005 and /library/r-005

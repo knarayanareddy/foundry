@@ -20,6 +20,17 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const root = document.documentElement;
+  const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  /* Everything that has to be wired again after the page body is replaced.
+     The shell binds once; the page binds on every navigation. Nothing needs an
+     unbind step, because a soft navigation replaces the nodes themselves — the
+     listeners go with them. */
+  const pageHooks = [];
+  const hook = (fn) => { pageHooks.push(fn); };
+  const runHooks = () => {
+    pageHooks.forEach((fn) => { try { fn(); } catch { /* one broken hook must not stop the page */ } });
+  };
 
   const toast = (message, bad = false) => {
     const el = $("#toast");
@@ -165,8 +176,11 @@
   if (palette) {
     const input = $("#palette-input");
     const list = $("#palette-list");
-    const items = $$("[data-palette-item]", list);
+    let items = $$("[data-palette-item]", list);
     let cursor = 0;
+    /* The palette lives in the shell and its list is rendered per page, so a
+       page swap has to re-read it rather than keep pointing at detached nodes. */
+    pageHooks.push(() => { items = $$("[data-palette-item]", list); cursor = 0; });
 
     const visible = () => items.filter((a) => !a.hidden);
 
@@ -297,7 +311,7 @@
     poll();
   };
 
-  $$("[data-job]").forEach((button) => {
+  const bindJobs = () => $$("[data-job]").forEach((button) => {
     button.addEventListener("click", async () => {
       const confirmText = button.getAttribute("data-confirm");
       if (confirmText && !window.confirm(`${confirmText}\n\ncontinue?`)) return;
@@ -323,8 +337,10 @@
       }
     });
   });
+  hook(bindJobs);
 
   /* ── 4. policy: validate → stage → apply ──────────────────────────── */
+  const bindPolicy = () => {
   const stageButton = $("#policy-stage");
   if (stageButton) {
     const state = $("#policy-state");
@@ -395,8 +411,10 @@
       }
     });
   });
+  };
 
   /* ── 5. review a pasted diff ──────────────────────────────────────── */
+  const bindReview = () => {
   const reviewButton = $("#review-paste");
   if (reviewButton) {
     reviewButton.addEventListener("click", async () => {
@@ -424,6 +442,7 @@
       }
     });
   }
+  };
 
   /* ── 6. row bookmarks ─────────────────────────────────────────────── */
   /* A row is not a control: it does not do anything, so it is not focusable and
@@ -438,7 +457,7 @@
   const writeMarks = (marks) => {
     try { sessionStorage.setItem("foundry.rows", JSON.stringify(marks)); } catch { /* private mode */ }
   };
-  $$("table[data-select]").forEach((table) => {
+  const bindBookmarks = () => $$("table[data-select]").forEach((table) => {
     const key = table.dataset.select;
     const rows = $$("tbody tr[data-row]", table);
     const marks = readMarks();
@@ -462,6 +481,143 @@
         writeMarks(marks);
       });
     });
+  });
+
+  /* Every page-scoped binding, declared once and run on every navigation. */
+  hook(bindPolicy);
+  hook(bindReview);
+  hook(bindBookmarks);
+  runHooks();
+
+  /* ── 7. soft navigation ───────────────────────────────────────────── */
+  /* A rail click used to be a full document navigation: the browser threw the
+     page away, waited for a new document from the server, and painted in
+     between — the "blank half second". Now the shell stays mounted and only the
+     two regions that actually differ are replaced: the page body and the session
+     row. The rail never blinks, the job panel survives a trip to another screen,
+     and the scroll position is the only thing reset.
+
+     Everything here is a nicety, never a dependency: any failure, any unexpected
+     document shape, any unsupported call, and it does what the browser would
+     have done on its own — `location.assign`. */
+  const SWAP = ["main.content", "#session", "#palette-list"];
+  const WARM_MS = 15000;
+  const warm = new Map();
+
+  const softUrl = (a) => {
+    if (!a || a.target || a.hasAttribute("download") || a.hasAttribute("data-hard")) return null;
+    if (a.origin !== location.origin) return null;
+    if (/^\/(assets|api|evidence)\//.test(a.pathname) || a.pathname === "/healthz") return null;
+    if (a.pathname === location.pathname && a.search === location.search) return null;
+    return a.href;
+  };
+
+  const markCurrent = (href) => {
+    const path = new URL(href, location.href).pathname;
+    $$(".nav a").forEach((a) => {
+      const here = new URL(a.href, location.href).pathname;
+      if (here === path) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    });
+  };
+
+  const apply = (doc, href, opts) => {
+    SWAP.forEach((sel) => {
+      const next = doc.querySelector(sel);
+      const cur = document.querySelector(sel);
+      if (!next || !cur) return;
+      if (sel === "#palette-list") cur.innerHTML = next.innerHTML;
+      else cur.replaceWith(next);
+    });
+    document.title = doc.title;
+    if (doc.body.dataset.screen) document.body.dataset.screen = doc.body.dataset.screen;
+    if (doc.body.dataset.group) document.body.dataset.group = doc.body.dataset.group;
+    markCurrent(href);
+    const main = document.querySelector("main.content");
+    if (main) main.scrollTop = 0;
+    const heading = main && main.querySelector("h1");
+    if (heading) {
+      heading.setAttribute("tabindex", "-1");
+      heading.focus({ preventScroll: true });
+    }
+    runHooks();
+    setDrawer(false);
+  };
+
+  const visit = async (href, opts = { push: true, focus: true }) => {
+    root.dataset.loading = "1";
+    try {
+      let html = "";
+      const hot = warm.get(href);
+      warm.delete(href);
+      if (hot && Date.now() - hot.at < WARM_MS) html = await hot.promise;
+      if (!html) {
+        const res = await fetch(href, { headers: { "X-Foundry-Soft": "1" } });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        html = await res.text();
+      }
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      if (!SWAP.every((sel) => doc.querySelector(sel))) throw new Error("unexpected shape");
+      /* The address bar moves before the transition starts: Chrome refuses a
+         pushState from inside a view transition, and a URL that arrives a frame
+         early is invisible, while one that throws is not. */
+      if (opts.push) history.pushState({ soft: true }, "", href);
+      const swap = () => apply(doc, href, opts);
+      if (document.startViewTransition && !REDUCED.matches) document.startViewTransition(swap);
+      else swap();
+    } catch {
+      location.assign(href);
+    } finally {
+      delete root.dataset.loading;
+    }
+  };
+
+  const prefetch = (href) => {
+    if (warm.has(href) || warm.size >= 12) return;
+    warm.set(href, {
+      at: Date.now(),
+      promise: fetch(href, { headers: { "X-Foundry-Soft": "1" } })
+        .then((res) => (res.ok ? res.text() : ""))
+        .catch(() => ""),
+    });
+  };
+
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const href = softUrl(event.target.closest("a[href]"));
+    if (!href) return;
+    event.preventDefault();
+    visit(href);
+  });
+
+  /* Hovering a destination starts the read. By the time a person has moved the
+     pointer onto a rail item and clicked, the page is usually already here. */
+  document.addEventListener("pointerover", (event) => {
+    const href = softUrl(event.target.closest("a[href]"));
+    if (href) prefetch(href);
+  }, { passive: true });
+  document.addEventListener("focusin", (event) => {
+    const href = softUrl(event.target.closest("a[href]"));
+    if (href) prefetch(href);
+  });
+
+  /* A filter is a GET form. Sending it through the same path keeps the page you
+     were reading on screen while the new one arrives. */
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || form.hasAttribute("data-hard")) return;
+    if ((form.getAttribute("method") || "get").toLowerCase() !== "get") return;
+    event.preventDefault();
+    const url = new URL(form.getAttribute("action") || location.pathname, location.href);
+    url.search = new URLSearchParams(new FormData(form)).toString();
+    visit(url.pathname + url.search);
+  });
+
+  /* Back and forward re-read the address they landed on. Not a pushState: the
+     entry already exists, and pushing another would trap the back button. */
+  window.addEventListener("popstate", () => {
+    visit(location.pathname + location.search, { push: false });
   });
 
   /* ── a job page keeps its log live while it runs ──────────────────── */

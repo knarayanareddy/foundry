@@ -116,8 +116,9 @@ it does:
   first frame is ink rather than white. That colour is a deliberate duplicate of
   `--bg`; a test fails if a theme is retuned without updating it.
 - **The page body cross-fades instead of cutting.** `@view-transition { navigation:
-  auto }` opts into cross-document view transitions with only `main.content`
-  named, so the rail and the session row (identical on both sides) do not animate.
+  auto }` opts hard loads into cross-document view transitions, and a soft
+  navigation calls `startViewTransition` on the same `main.content` name, so the
+  rail and the session row (identical on both sides) do not animate.
   Progressive enhancement: a browser without support ignores the block, and
   reduced motion silences the transition pseudo-elements explicitly, which the
   global `*` rule cannot reach.
@@ -370,6 +371,23 @@ Three things about it were learned by using it, not by testing it:
   of you, which read as the shell flickering.
 - **No timer calls `location.reload()`.** Both remaining calls are the result of a
   person clicking something.
+- **A rail click is not a page load.** The shell stays mounted and the client
+  swaps the two regions that actually differ — `main.content` and the session row
+  — from a document it fetched in the background. The rail never blinks, the
+  address bar moves, the back button works, and the job panel survives a trip to
+  another screen instead of being destroyed by a document swap. Hovering a
+  destination starts the read, so a click is usually already answered (a warmed
+  page is 15 seconds of freshness, and it is still a read of the evidence).
+  Every step has a real-navigation fallback: an unsupported call, an unexpected
+  document shape, or a non-200 response, and it does what the browser would have
+  done. Filter forms take the same path, so narrowing a run list does not blank
+  the screen either.
+- **The client has its own end-to-end check.** `make e2e` drives the server over
+  HTTP and cannot see a click, so `scripts/softnav.mjs` runs the client in jsdom
+  against this console's own documents: 23 checks covering the swap, the
+  re-binding of page hooks after it, the warmed destination, the filter form, the
+  fallback, and modified clicks. It is not in `make ci` because the build stays
+  dependency-free — run it with `npm i --no-save jsdom && node scripts/softnav.mjs`.
 
 No CDN, no web fonts, no icon package: the icons are 20 inline `<svg>` paths in
 `components.py`, so the console works on an air-gapped host.
@@ -431,7 +449,7 @@ afterwards, and then proves the refusals still refuse: 403 without the guard
 header, 403 cross-origin, 404 for an unknown screen, run, policy file or job,
 405 for PUT/DELETE/PATCH, 400 for an unlisted job parameter, 404 for traversal
 under `/evidence/` and in `?file=`. It also asserts that screens and the API
-agree on how many runs exist. Every page is also required to carry the same session row between the top bar and the page, and the runs table to pin its head and name each row. Current score: **2261 checks, 0 failures.**
+agree on how many runs exist. Every page is also required to carry the same session row between the top bar and the page, and the runs table to pin its head and name each row. Current score: **2492 checks, 0 failures.**
 
 What it found, and what changed because of it:
 
@@ -441,6 +459,7 @@ What it found, and what changed because of it:
 | The rail auto-collapsed on a normal laptop window and showed bare icons | a width rule collapsed it under 1180px | no width rule; collapsed rail peeks open on hover or focus |
 | The job panel vanished 3–5s after Simulate, Score evals or Review | the client called `location.reload()` 900ms after a job exited, throwing away the panel and its log | the panel stays and offers the reload; no timer reloads the page |
 | Moving between screens flashed blank for about half a second | every response was `no-store`, so each navigation re-fetched 51KB of CSS, and the document had no background of its own until it arrived | static assets cached with an ETag, documents still `no-store`, canvas painted inline, page body cross-faded |
+| The blank persisted even with the stylesheet cached and the canvas inline | the navigation itself: a full document load throws the shell away and waits for a new one, which a preview proxy makes visible | in-app links and filter forms swap `main.content` and the session row in place; hover prefetches; anything unexpected falls back to a real navigation |
 | The policy round-trip left `budget.json` modified | the harness reverted whichever backup sorted last by filename (a name built from a hash), so it restored a different policy file | revert the backup the apply *reported*; the backups list is now ordered by modification time |
 | `/library/R-005-…` was a dead link from the library table | the router lowercases the path, the slug match did not | case-insensitive slug match, with a test |
 | "Raw ledger" 404'd on the legacy runs | the button rendered whether or not `ledger.jsonl` exists | the link only renders when the file does |

@@ -151,6 +151,11 @@ def check_page(get: Get, path: str, *, label: str = "", expect_title: str = "") 
     check('data-theme="' in html and 'data-density="' in html,
           f"GET {name} renders the chrome state on <html>")
     check('class="app" data-rail="' in html, f"GET {name} renders the rail state on the shell")
+    # the soft-navigation contract: the two regions the client swaps, and the
+    # one it keeps. A screen missing either would make every click a reload.
+    check('<main class="content">' in html, f"GET {name} has the swappable page body")
+    check('id="session"' in html, f"GET {name} has the swappable session row")
+    check('src="/assets/app.js"' in html, f"GET {name} loads the client that swaps them")
     check('class="topbar"' in html, f"GET {name} has the utility bar")
     # the session row is shell, not screen: every page carries the same one, it
     # sits between the topbar and the page, and its figures link to their evidence.
@@ -244,6 +249,13 @@ def main() -> int:
     status, html, _ = get("/runs", headers={"Cookie": "foundry_theme=violet; foundry_rail=sideways"})
     check('data-theme="dark"' in html and 'data-rail="open"' in html,
           "an unknown preference falls back to the default")
+
+    print("\n== a soft navigation is answered with the same document ==")
+    for path in ("/runs", "/evidence", "/style"):
+        plain = get(path)[1]
+        soft = get(path, headers={"X-Foundry-Soft": "1"})[1]
+        check(soft == plain, f"GET {path} does not change shape for the client",
+              f"{len(soft)} vs {len(plain)} bytes")
 
     print("\n== a screen is never cached, and its stylesheet always is ==")
     status, body, headers = get("/assets/app.css")
