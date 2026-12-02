@@ -110,9 +110,62 @@ class StructureTests(unittest.TestCase):
                 page = components.page(name, builder(ROOT), pips="", build="")
                 self.assertIn(f'href="/{name}" aria-current="page"', page)
 
+    def test_every_nav_group_ships_open(self) -> None:
+        """A first-time visitor sees all fifteen destinations. Four groups
+        arriving folded hid twelve screens behind four unlabelled words, which
+        read as a broken sidebar."""
+        html = components.nav("deck")
+        self.assertEqual(html.count("<details"), 5)
+        self.assertEqual(html.count("<details class=\"grp\" open>"), 5)
+        self.assertEqual(html.count("<a href=\"/"), 15)
+
+    def test_a_collapsed_rail_can_still_be_read(self) -> None:
+        """Collapsed is icons only, so the client peeks it open; the labels must
+        exist in the DOM for that to be possible."""
+        html = components.page("deck", "<div></div>")
+        self.assertIn('data-rail="open"', html)
+        self.assertIn("data-rail-toggle", html)
+        self.assertIn('role="dialog"', html)   # the drawer's own escape hatch
+
+    def test_a_rule_page_is_reachable_in_lower_case(self) -> None:
+        """The router lowercases the path, so /library/R-005 and /library/r-005
+        have to resolve to the same document."""
+        from factory.web import screens_ops
+        upper = screens_ops.library(ROOT, "R-005-agent-holds-no-credentials")
+        lower = screens_ops.library(ROOT, "r-005-agent-holds-no-credentials")
+        self.assertIsNotNone(upper)
+        self.assertEqual(upper, lower)
+
+    def test_every_policy_file_the_editor_offers_can_be_validated(self) -> None:
+        """budget.json is one number, not a list of entries. The validator used
+        to demand a "policies" key from every file, so the editor offered a file
+        that could never be saved."""
+        from factory.web import policyedit
+        for name in policyedit.ALLOWED:
+            with self.subTest(file=name):
+                checked = policyedit.validate(name, policyedit.read(ROOT, name))
+                self.assertIn("entries", checked)
+                self.assertIsNotNone(checked["entries"])
+
+    def test_a_job_projection_does_not_publish_a_host_path(self) -> None:
+        from factory.web import jobs
+        spec = jobs.SPECS_BY_NAME["kpi"]
+        job = jobs.Job(id="x", name=spec.name, argv=list(spec.argv),
+                       log_path="/home/someone/foundry/evidence/ui/jobs/x/log.txt")
+        payload = job.as_dict()
+        self.assertNotIn("log", payload)
+        self.assertEqual(payload["log_url"], "/evidence/ui/jobs/x/log.txt")
+
+    def test_tabs_never_claim_to_be_the_current_page(self) -> None:
+        bar = components.tabs([("A", "/x?tab=a", "a"), ("B", "/x?tab=b", "b")], "a")
+        self.assertNotIn('aria-current="page"', bar)
+        self.assertEqual(bar.count('aria-current="true"'), 1)
+
     def test_page_tabs_mark_the_active_one(self) -> None:
         bar = components.tabs([("A", "/x?tab=a", "a"), ("B", "/x?tab=b", "b")], "b")
-        self.assertIn('href="/x?tab=b" aria-current="page"', bar)
+        # a tab selects a view of this page; aria-current="page" belongs to the
+        # rail, so a page can never claim two "current page" items
+        self.assertIn('href="/x?tab=b" aria-current="true"', bar)
         self.assertEqual(problems_in(bar), [])
 
     def test_the_run_list_tabs_partition_the_set(self) -> None:
@@ -127,7 +180,7 @@ class StructureTests(unittest.TestCase):
         for tab in ("trace", "artifacts", "ledger", "budget"):
             with self.subTest(tab=tab):
                 html = screens.run_detail(ROOT, run_id, tab)
-                self.assertIn(f'aria-current="page"', html)
+                self.assertIn(f'aria-current="true"', html)
                 self.assertGreater(len(html), 900)
 
     def test_a_run_page_renders_trace_and_artifacts(self) -> None:

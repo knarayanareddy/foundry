@@ -62,15 +62,35 @@
     }
   };
   if (app) {
+    // Only an explicit choice is remembered. Nothing collapses by viewport
+    // width: a rail that folded itself and showed bare icons read as a broken,
+    // unreadable sidebar. Under 1180px the CSS narrows the type instead, and
+    // under 760px the rail is a drawer opened on purpose.
     const remembered = stored("foundry.rail");
     if (remembered) setRail(remembered === "collapsed");
-    else if (window.innerWidth < 1180) setRail(true);
   }
   if (railToggle) {
     railToggle.addEventListener("click", () => {
       const collapsed = app.dataset.rail !== "collapsed";
       setRail(collapsed);
       store("foundry.rail", collapsed ? "collapsed" : "open");
+    });
+  }
+
+  /* A collapsed rail peeks open on hover or keyboard focus, so no destination
+     is ever an unlabelled glyph. */
+  const side = $(".side");
+  if (app && side) {
+    const peek = (on) => {
+      if (app.dataset.rail !== "collapsed") { delete app.dataset.railPeek; return; }
+      if (on) app.dataset.railPeek = "1";
+      else delete app.dataset.railPeek;
+    };
+    side.addEventListener("mouseenter", () => peek(true));
+    side.addEventListener("mouseleave", () => peek(false));
+    side.addEventListener("focusin", () => peek(true));
+    side.addEventListener("focusout", (e) => {
+      if (!side.contains(e.relatedTarget)) peek(false);
     });
   }
 

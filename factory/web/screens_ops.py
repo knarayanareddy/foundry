@@ -116,7 +116,10 @@ def library(root: str = ".", slug: str = "", tab: str = "rules") -> str:
     and gate contracts are different kinds of document and are read one at a time."""
     lib = data.library(root)
     if slug:
-        item = next((x for x in lib["all"] if x["slug"] == slug), None)
+        # The router lowercases the path, so compare the same way. A rule at
+        # /library/R-005-… is reachable as /library/r-005-… too.
+        slug = slug.lower()
+        item = next((x for x in lib["all"] if x["slug"].lower() == slug), None)
         if item is None:
             return None
         body = [head(item["title"], f'{item["kind"]} · {item["name"]} · {item["lines"]} lines',

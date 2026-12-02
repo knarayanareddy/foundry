@@ -96,7 +96,15 @@ class Job:
                 "status": self.status, "rc": self.rc,
                 "started": self.started, "ended": self.ended,
                 "duration": round((self.ended or time.time()) - self.started, 2),
-                "log": self.log_path, "params": self.params}
+                "log_url": self.log_url(), "params": self.params}
+
+    def log_url(self) -> str:
+        """The log as a URL the browser can fetch. The absolute path stays on
+        the host: a JSON payload is not the place to publish a filesystem."""
+        rel = self.log_path.replace(os.sep, "/")
+        marker = "evidence/ui/jobs/"
+        cut = rel.find(marker)
+        return "/" + rel[cut:] if cut >= 0 else ""
 
 
 def _audit(root: str, event: dict) -> None:
@@ -175,7 +183,9 @@ def _run(job: Job, spec: JobSpec, cwd: str) -> None:
                   f"{round((job.ended or 0) - job.started, 2)}s]\n")
     meta_path = os.path.join(os.path.dirname(job.log_path), "job.json")
     with open(meta_path, "w", encoding="utf-8") as fh:
-        json.dump(job.as_dict(), fh, indent=2, sort_keys=True)
+        # job.json keeps the host path so the finished log can still be read
+        # back; the API projection is what hides it (log_url).
+        json.dump(dict(job.as_dict(), log_path=job.log_path), fh, indent=2, sort_keys=True)
     _audit(cwd, {"event": "job.finish", "job": job.id, "name": job.name,
             "argv": job.argv, "actor": "ui", "rc": job.rc, "status": job.status,
             "duration": round((job.ended or time.time()) - job.started, 2)})
@@ -222,7 +232,7 @@ def get(root: str, job_id: str) -> dict | None:
     with _ACTIVE_LOCK:
         if job_id in _ACTIVE:
             meta = dict(_ACTIVE[job_id])
-            meta["log_text"] = read_log(meta["log"])
+            meta["log_text"] = read_log(meta["log_path"]) if meta.get("log_path") else ""
             return meta
     path = os.path.join(root, JOBS_DIR, job_id, "job.json")
     try:
@@ -230,7 +240,7 @@ def get(root: str, job_id: str) -> dict | None:
             meta = json.load(fh)
     except (OSError, json.JSONDecodeError):
         return None
-    meta["log_text"] = read_log(meta["log"])
+    meta["log_text"] = read_log(meta.get("log_path") or "")
     return meta
 
 
