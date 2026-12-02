@@ -151,6 +151,15 @@ python3 -m factory.shadowaudit --days 7
 make g4-verify
     # G4 board: parses evidence/live/ artifacts, prints PROVEN/PARTIAL/OPEN
     # per item with each OPEN item's closing command; exit 0 = loop closed
+python3 -m factory.runner.runner replay --list           # what can be replayed
+python3 -m factory.runner.runner replay <run-id>
+    # offline decision trace from the journal + ledger: outcome, window, budget
+    # (tokens and dollars, with the estimated share named), integrity verdict,
+    # every decision in order. Verifies both hash chains first and exits 1 if
+    # either is broken — `absent` (pre-chain evidence) is not a failure.
+    # Deterministic: same directory in, same bytes out, so a run can be frozen
+    # as an eval fixture. `--json` for machines.
+make kpi                 # now includes cost: total, per run, per opened PR
 python3 -m factory.runner.runner status                  # gate file present?
 make kpi            # (Stage 2) KPI table from evidence/
 make doctor         # environment sanity

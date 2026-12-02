@@ -1,5 +1,6 @@
 {
   "agent": "claude",
+  "model_rates": "factory/models/rates.json",
   "team": "solo",
   "forge": "gh",
   "token_budget": 120000,
@@ -10,7 +11,7 @@
   "checks_command": "python3 -m unittest discover -s tests -q",
   "max_fix_rounds": 2,
   "sealed_dir": "evidence/sealed",
-  "notes": "GitHub Actions (factory-*.yml): real forge via gh, claude agent (120k token budget = the OpenJCockpit+ BUDGET constant), policy + authz surfaces on. Ephemeral workspace: the ticket mirror is the durable evidence copy, and the ledger head hash is anchored to the finishing comment. R-022 gate: ticks are refused until `.factory/operator-token.json` exists with a verified operator token — run `python3 -m factory.runner.oidc login --profile ci` (or point token_file/oidc_jwks at your own IdP); set require_operator_token=false only for offline experiments.",
+  "notes": "GitHub Actions (factory-*.yml): real forge via gh, claude agent (120k token budget = the OpenJCockpit+ BUDGET constant), policy + authz surfaces on. Ephemeral workspace: the ticket mirror is the durable evidence copy, and the ledger head hash is anchored to the finishing comment. R-022 gate: ticks are refused until `.factory/operator-token.json` exists with a verified operator token — run `python3 -m factory.runner.oidc login --profile ci` (or point token_file/oidc_jwks at your own IdP); set require_operator_token=false only for offline experiments. Charges are priced from `model_rates` (factory/models/rates.json): the agent rarely reports a cost, so the runner estimates one from the rate table and records `cost_source` per charge — an estimate is never presented as a measurement, and an unpriced model is marked (and logged), not silently free.",
   "require_operator_token": true,
   "token_file": ".factory/operator-token.json",
   "oidc_jwks": "http://localhost:8080/realms/foundry/protocol/openid-connect/certs",

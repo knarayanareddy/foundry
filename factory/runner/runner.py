@@ -12,6 +12,7 @@ Usage:
     python3 -m factory.runner.runner tick                 # real forge (needs gh)
     python3 -m factory.runner.runner simulate             # scripted offline run -> evidence/
     python3 -m factory.runner.runner tick --simulate      # simulate a specific scenario set
+    python3 -m factory.runner.runner replay <run-id>       # offline decision trace of a run
 """
 from __future__ import annotations
 
@@ -41,7 +42,8 @@ from .gates import GatePolicy, gate_file_exists, is_stall, open_blockers
 from .gitops import GitError, GitOps, PushLock, RealGit, SimGit, branch_name
 from .journal import Journal, canonical_json
 from .ledger import LEDGER_NAME, Ledger
-from .models import RouteError, cost_for, load_rates, load_routes
+from .models import (COST_UNPRICED, RouteError, load_rates, load_routes,
+                     price_usage)
 from .mcp import ingest_mcp_audit, write_mcp_config, write_ticket_snapshot
 from .index import IndexStore, render_shortlist, shortlist
 from .memory import MemoryLog, memory_digest
@@ -1302,16 +1304,20 @@ class Runner:
         R-025 (plan G3a): a fan-out sweep also charges the shared global
         meter (thread-safe by construction — `Budget` holds its own lock).
         """
-        usage = getattr(result, "usage", None)
-        if self.config.model_rates and isinstance(usage, dict) and not usage.get("cost_usd"):
-            try:
-                tokens = max(0, int(usage.get("input_tokens") or 0)) + \
-                    max(0, int(usage.get("output_tokens") or 0))
-            except (TypeError, ValueError):
-                tokens = 0
-            cost = cost_for(usage.get("model"), tokens, self.config.model_rates)
-            if cost is not None:
-                usage = {**usage, "cost_usd": cost}
+        usage = dict(getattr(result, "usage", None) or {})
+        # Price the charge here, once. `price_usage` prefers the agent's own
+        # cost, then a rate-table estimate (with the pinned model as the
+        # fallback key, since the CLI rarely reports which model it used), then
+        # says "unpriced" out loud. The stage's charge records which it was, so
+        # the ledger can never present an estimate as a measurement.
+        cost, source = price_usage(usage, self.config.model_rates,
+                                   model=usage.get("model") or self.config.agent_model)
+        if cost is not None:
+            usage["cost_usd"] = cost
+        usage["cost_source"] = source
+        if source == COST_UNPRICED and self.config.model_rates:
+            log.line("budget", f"no rate for model {usage.get('model') or self.config.agent_model!r} — "
+                               "this charge is priced at $0 and marked unpriced")
         snap = self.budget.charge(usage, stage)
         sweep = getattr(self, "sweep_budget", None)
         if sweep is not None:
@@ -1796,7 +1802,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="foundry-runner", description=__doc__)
     parser.add_argument("command",
                         choices=["tick", "simulate", "sweep", "status", "preflight",
-                                 "profiles", "teams", "manifest"])
+                                 "profiles", "teams", "manifest", "replay"])
+    # `replay <run-id>` reads evidence and prints a decision trace; it is the
+    # only command that takes a positional (see factory/runner/replay.py).
+    parser.add_argument("run_id", nargs="?", default=None,
+                        help="replay: run id under evidence/runs/ (use `replay --list`)")
+    parser.add_argument("--json", action="store_true",
+                        help="replay: machine-readable output (stable key order)")
     parser.add_argument("--owner", default=os.environ.get("FOUNDRY_OWNER", "owner"))
     parser.add_argument("--repo", default=os.environ.get("FOUNDRY_REPO", ""))
     parser.add_argument("--evidence-dir", default="evidence/runs")
@@ -1838,6 +1850,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--loop-max-calls", type=int, default=0,
                         help="R-017: total tool calls per stage before STUCK (0 = unlimited)")
     args = parser.parse_args(argv)
+    if args.command == "replay":
+        from .replay import replay_cli
+        return replay_cli(args.run_id, evidence_dir=args.evidence_dir, as_json=args.json,
+                          do_list=args.run_id in (None, ""))
+    if args.run_id:
+        parser.error(f"unexpected argument {args.run_id!r} — only `replay` takes a run id")
 
     if args.command == "preflight":
         problems = preflight(args.repo, profile_name=args.profile)
@@ -1852,7 +1870,8 @@ def main(argv: list[str] | None = None) -> int:
             profile = load_profile(name)
             print(f"{name}: agent={profile.agent} forge={profile.forge} "
                   f"team={profile.team} budget={profile.token_budget or 'unlimited'} "
-                  f"policy={'on' if profile.policy_dir else 'off'}")
+                  f"policy={'on' if profile.policy_dir else 'off'} "
+                  f"rates={'on' if profile.model_rates else 'off'}")
             if profile.notes:
                 print(f"    {profile.notes}")
         return 0
