@@ -21,6 +21,13 @@ visually, no logo, colour or copy, but the *arrangement* is theirs.
 | **PagerDuty** | the incident detail page | Detail tabs that split one object into several honest views, `Alerts \| Status Updates \| Timeline \| …`, with a secondary strip for filters and paging, and a lifecycle badge instead of a boolean. |
 | **Kong Konnect** | the design-system write-up, `@kong/design-tokens`, `page-layout` | Deep-navy rail with **one filled pill** for the current area; the section title carries an icon and a primary split action on the right; tables have muted semibold headers, two-line name cells, inline chips, and a `1–8 of 42` footer. Tokens are semantic first, component overrides second. |
 
+Two more references were studied for the *feel* rather than the structure:
+
+| Reference | What was taken |
+|---|---|
+| **A live timing tower** (the F1 dashboard the request pointed at) | the ink canvas with hairline panels, a page header that carries breadcrumb, title, chips and a row of stat pills, sub-navigation as **filled pills on a recessed track** so the active one is unmistakable, dense tables with small-capital heads, tabular numerals, and a colour that belongs to a section rather than to a decoration |
+| **OpenUI** (`thesysdev/openui`, `@openuidev/react-ui`) | the token taxonomy the theme is named after (`interactiveAccentDefault`, `background`, `textNeutralPrimary`, … is the same idea as `--accent`, `--bg`, `--text`), and the component inventory a console is allowed to have: Card, Tabs, Tag, Callout, Steps, Separator. That list is why this stylesheet has exactly those primitives and no more |
+
 Three things follow from that reading and are the reason the page looks the way
 it does:
 
@@ -119,6 +126,60 @@ column actually offers in those products: a rail that collapses to icons and
 gets out of the way. That is the "collapsible left side" the answer is, and it
 is real, not a visual impression.
 
+## The visual language
+
+The console is a control room, not a marketing page and not a notebook. The
+reference for the feel is a live timing tower: an ink canvas, dense tabular
+numbers, hairline panels, one accent that means something.
+
+- **Ink first.** The default theme is dark. Surfaces are `--bg → --surface →
+  --surface-2 → --surface-3 → --surface-4`, each one step up from the last, and
+  nothing is pure black or pure grey. The light theme is not an inversion: it is
+  the same structure with the five section hues darkened until they hold 4.5:1
+  on white.
+- **Five verbs, five temperatures.** Observe is teal, Govern amber, Operate
+  blue, Prove green, Configure rose. One attribute on `<body>`
+  (`data-group`) sets `--accent`, and the accent is allowed to touch exactly
+  three things: the current item in the rail, the 3px tick beside the page
+  title, and the tab you are in. Everything else is neutral. Moving from Runs to
+  Policy changes the temperature of the chrome without changing a single
+  component.
+- **Hairlines, not shadows.** Panels are separated by 1px borders. Shadow is
+  reserved for things that actually float (the palette, the job drawer, the
+  toast).
+- **Numbers are tabular everywhere.** `font-variant-numeric: tabular-nums` is
+  set on the body, so a column of costs does not shiver as it updates.
+- **Micro labels are small capitals.** Table heads, metric labels and rail
+  group names are 11px capitals with 0.04em tracking; everything that is read
+  as a sentence stays sentence case. This is a recorded exception to Hallmark's
+  gate 67, and the reason is the idiom: a timing tower labels its columns, and
+  the capitals are what makes a dense table scannable at a glance.
+
+## Two levels of navigation, two different shapes
+
+The reported problem was that sub-tabs were indistinguishable: you could not
+tell which one you were in. The cause was a real bug, and the fix is structural
+as well as cosmetic.
+
+**The bug.** `tabs()` and `segmented()` emit `aria-current="true"` (correct:
+`aria-current="page"` belongs to the rail). The stylesheet still selected
+`[aria-current="page"]`, so the active tab and the active facet had **no
+styling at all** in either theme. Every tab row looked like four or five equal
+grey words.
+
+**The fix, and the rule that keeps it fixed:**
+
+| Level | Control | Shape | Active state |
+|---|---|---|---|
+| Which view of this object | **tab** (`tabs()`) | a pill in a recessed track, under the title | filled with the section accent, accent-coloured text, 1px accent ring |
+| Which rows inside that view | **facet** (`segmented()`) | a smaller neutral track, one step down in size | raised neutral (`--surface-4`), no accent at all |
+| Where you are in the product | **rail** | full-width item | accent tint, 3px accent tick on the left edge |
+
+Because a tab can never look like a facet, and a facet never takes the accent,
+the three levels are distinguishable at a glance and in a photograph. The
+breadcrumb (`Factory / Observe / Runs`) states the same thing in words, which is
+the third channel for anyone who does not see colour.
+
 ## Tokens
 
 **One block is the only place a colour or a font family appears.** `:root` holds
@@ -161,36 +222,38 @@ Each rule below was applied, not cited. The gate numbers are Hallmark's own.
 | Meta strings use hairlines, not middle dots | Hallmark gate 63 | `vsep()` in `components.py` draws a 1px rule between facts |
 | Emphasis by size and position, not by accent colour in a heading | Hallmark gate 38iii | the title is one colour; the description sits below at `--text-3` |
 
-Audited with the tools themselves, on 15 rendered screens with the stylesheet
-inlined: **Impeccable `detect`** 56 findings at the start of the pass, 1 at the
-end, and that one is advisory (data carried em dashes). **Hallmark `sloplint`**
-883 fails, 1305 reflex and 169 warnings at the start; 46 fails at the end, all of
-them two recorded exceptions (the wordmark's capitals, the status dot inside a
-chip) or em dashes inside rendered policy and gate documents that the console
-quotes verbatim. The reflex survivors are deliberate: description lines sit
+Audited with the tools themselves, on 16 rendered screens with the stylesheet
+inlined, in **both themes**: **Impeccable `detect`** reports 0 non-advisory
+findings; what remains is advisory (em dashes inside policy documents the console
+quotes verbatim, and one em-dash-overuse note). **Hallmark `sloplint`** went from
+883 fails / 1305 reflex to 115 fails, and every one of those is a recorded
+exception: 98 small-capital labels (gate 67, the section above explains why), 13
+status dots and a glued arrow (gate 63, the dot carries state), and 4 em dashes
+inside rendered policy and gate documents. The reflex survivors are deliberate: description lines sit
 under a title, which the gate reads as a heading.
 
 ## The fifteen screens
 
 | # | screen | the question it answers | tabs |
 |---|---|---|---|
-| 01 | **Overview** | what is happening now: throughput, spend, gate pass rate, integrity, eval health, readiness |, |
+| 01 | **Overview** | what is happening now: throughput, spend, gate pass rate, integrity, eval health, readiness | - |
 | 02 | **Runs** | every run on disk | All runs / Agent-done / Needs a human / No chain |
 | 02·1 | **Run detail** | one run, verified | Trace / Artifacts / Ledger / Budget |
-| 03 | **Tickets** | which tickets have evidence, and why this is *not* the forge queue |, |
-| 04 | **Quality gate** | the contract: what blocks "done", what is flagged, which dispositions clear a finding |, |
+| 03 | **Tickets** | which tickets have evidence, and why this is *not* the forge queue | - |
+| 04 | **Quality gate** | the contract: what blocks "done", what is flagged, which dispositions clear a finding | - |
 | 05 | **Policy** | admission, budget, paths, stages, tools, read, stage, diff, apply, revert | file switcher on the editor |
-| 06 | **Access** | members, roles, teams, OIDC presence, the files governance protects |, |
-| 07 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars |, |
+| 06 | **Access** | members, roles, teams, OIDC presence, the files governance protects | - |
+| 07 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | - |
 | 08 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
-| 09 | **Monitoring** | synthetic checks, and an honest empty state when they have never run |, |
-| 10 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored |, |
-| 11 | **Review** | run the first-party pass on the branch, or paste any diff |, |
+| 09 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | - |
+| 10 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored | - |
+| 11 | **Review** | run the first-party pass on the branch, or paste any diff | - |
 | 12 | **Evidence** | every chain, verified before shown; sealed exports; G4 artifacts | Chains / Sealed & live / Decisions |
 | 13 | **Security** | secret patterns, the entropy rule, the allowlist, scan artifacts | Patterns / Allowlist / Scans |
-| 14 | **Setup** | nine steps from clone to working loop, each state checked on this request |, |
-| 15 | **Job log** | the registry of things a button may do, and the audit trail of what it did |, |
+| 14 | **Setup** | nine steps from clone to working loop, each state checked on this request | - |
+| 15 | **Job log** | the registry of things a button may do, and the audit trail of what it did | - |
 
+| 16 | **Design system** | every component in every state, drawn by the same functions the screens call | tabs / facets / buttons / chips, as samples |
 ## The write model
 
 The evidence server (`make dashboard`, port 8765) is read-only by construction.

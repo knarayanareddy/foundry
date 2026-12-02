@@ -29,7 +29,7 @@ from .components import esc
 
 from .. import review as reviewpass
 from . import components, data, fmt, jobs, policyedit, screens
-from . import screens_ops, screens_proof, screens_setup
+from . import screens_ops, screens_proof, screens_setup, screens_style
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8770
@@ -184,6 +184,7 @@ class Handler(BaseHTTPRequestHandler):
             "evidence": (screens_proof.evidence, "", None),
             "security": (screens_proof.security, "", None),
             "setup": (screens_setup.setup, "", None),
+            "style": (screens_style.style, "", None),
         }
         tab = query.get("tab", "")
         if slug == "runs":
@@ -421,7 +422,7 @@ def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, root: str = ".",
     print(f"foundry console on http://{host}:{actual}  "
           f"(root {server.root}; GET renders, POST runs named jobs)\n"
           f"  /deck /runs /tickets /gates /policy /access /models /library /monitor\n"
-          f"  /evals /review /evidence /security /setup /jobs", flush=True)
+          f"  /evals /review /evidence /security /setup /jobs /style", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -1,0 +1,45 @@
+{
+  "agent": {
+    "version": "stub"
+  },
+  "base_sha": "sha-main-0",
+  "budget": {
+    "charges": [
+      {
+        "cost_source": "unpriced",
+        "cost_usd": 0.0,
+        "stage": "wisdom",
+        "tokens": 0
+      }
+    ],
+    "cost_usd": 0.0,
+    "cost_usd_estimated": 0.0,
+    "fraction": null,
+    "limit_tokens": null,
+    "spent_tokens": 0,
+    "status": "ok"
+  },
+  "controls": {
+    "authz_file": null,
+    "policy_backend": "json",
+    "policy_dir": null,
+    "profile": null,
+    "require_operator_token": false,
+    "scan_allowlist": "factory/scan-allowlist.json",
+    "team": "solo",
+    "token_budget": null
+  },
+  "outcome": "agent-needs-help",
+  "prompts": {
+    "wisdom": "26fa7a7fad597938"
+  },
+  "run_id": "run-issue-9-20261202-210903",
+  "stages": {
+    "claim": "2026-12-02T21:09:03+00:00",
+    "finish": "2026-12-02T21:09:03+00:00",
+    "investigate": "2026-12-02T21:09:03+00:00",
+    "provenance": "2026-12-02T21:09:03+00:00"
+  },
+  "started_at": "2026-12-02T21:09:03+00:00",
+  "ticket": 9
+}

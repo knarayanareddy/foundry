@@ -82,7 +82,7 @@ def deck(root: str = ".") -> str:
             metric("chains", f"{chain['verified']}/{len(chain['chains'])}",
                    _chain_note(chain), _chain_kind(chain)),
         ]),
-        '<div class="grid g-21" style="margin-top:16px">',
+        '<div class="grid g-21 mt16">',
     ]
 
     run_rows = []
@@ -105,7 +105,7 @@ def deck(root: str = ".") -> str:
              f'{vsep()}{count(t["tokens"])} tokens measured'))
 
     # narrow column: can the factory work at all?
-    body.append('<div class="grid" style="gap:16px;align-content:start">')
+    body.append('<div class="grid stack">')
     readiness = [
         ("profiles ready", f"{len(ready)}/{len(setup['profiles'])}",
          "ok" if ready and len(ready) == len(setup["profiles"]) else "warn"),
@@ -148,7 +148,7 @@ def deck(root: str = ".") -> str:
                      num(money((c.get("attempts") or [{}])[0].get("metrics", {}).get("cost_usd"))))
                  for c in cases[:7]]
     drift = ev.get("drift") or []
-    body.append('<div class="grid g-21" style="margin-top:16px">')
+    body.append('<div class="grid g-21 mt16">')
     body.append(panel("Eval health", table(
         [("case", ""), ("result", ""), ("tokens", "num"), ("cost", "num")], case_rows,
         empty="no cases found in evals/cases/"), flush=True,
@@ -232,7 +232,7 @@ def runs(root: str = ".", query: str = "", tab: str = "all") -> str:
         ))
 
     search = (
-        '<form method="get" action="/runs" class="row" style="margin:0;flex:1">'
+        '<form method="get" action="/runs" class="row grow">'
         f'<input type="hidden" name="tab" value="{esc(tab)}">'
         f'<input type="search" name="q" value="{esc(query)}" class="grow" '
         'placeholder="Filter by run id, ticket or outcome…">'
@@ -247,6 +247,12 @@ def runs(root: str = ".", query: str = "", tab: str = "all") -> str:
              crumb="Observe / Runs",
              action=button("Simulate", "simulate", kind="primary"),
              tabbar=tabbar),
+        strip([
+            metric("runs", count(t["runs"]), "verified on this request"),
+            metric("agent-done", count(t["done"]), "reached a gate", "ok"),
+            metric("needs help", count(t["needs_help"]), "stopped for a human", "warn"),
+            metric("gate pass", pct(t["gate_pass_rate"]), "of runs that reached a gate"),
+        ]),
         panel("", toolbar(search,
                           f'<span class="meta">{len(rows)} of {counts[tab] if tab in counts else len(rows)}</span>')
               + table(
@@ -335,8 +341,7 @@ def run_detail(root: str, run_id: str, tab: str = "trace") -> str | None:
         body.append('<div class="grid g2">')
         body.append(panel("Budget", kv(pairs)))
         body.append(panel("Stages", "".join(
-            f'<div class="row" style="justify-content:space-between;padding:7px 0;'
-            f'border-bottom:1px solid var(--border)"><span class="mono">{esc(stage)}</span>'
+            f'<div class="datarow"><span class="mono">{esc(stage)}</span>'
             f'<span class="dim">{esc(_stage_note(detail, stage))}</span></div>'
             for stage in s["stages"]) or empty("no stages recorded")))
         body.append("</div>")
@@ -372,16 +377,23 @@ def tickets(root: str = ".") -> str:
                 num(t["runs"]), num(count(t["tokens"])), num(money(t["cost"])),
                 cell(ago(t["last_started"]), "dim nowrap"))
             for t in items]
+    done = sum(1 for t in items if t["outcome"] == "agent-done")
     body = [
         head("Tickets",
              "Tickets observed in evidence. The live queue lives in the forge; this screen will "
              "not pretend to know a ticket it has never seen a run for."),
+        strip([
+            metric("tickets", count(len(items)), "with at least one run"),
+            metric("done", count(done), "latest run finished", "ok"),
+            metric("needs help", count(len(items) - done), "latest run stopped", "warn"),
+            metric("spend", money(sum(t["cost"] for t in items)), "across these runs"),
+        ]),
         panel("Observed tickets", table(
             [("ticket", ""), ("latest run", ""), ("outcome", ""), ("runs", "num"),
              ("tokens", "num"), ("cost", "num"), ("last activity", "")],
             rows, empty="no tickets have runs yet"), flush=True,
             foot="one row per ticket number found in evidence/runs/*/state.json"),
-        '<div class="grid g2" style="margin-top:14px">',
+        '<div class="grid g2 mt16">',
         panel("Why this is not the queue", (
             '<div class="body prose" >'
             "A queue screen that reads a cached list is how a factory lies about its backlog. "
@@ -403,13 +415,12 @@ def _preflight_block(root: str) -> str:
         problems = profile.get("problems") or []
         state = tag("ready", "ok") if profile.get("ok") else tag(f"{len(problems)} problem(s)", "warn")
         rows.append(
-            f'<div class="row" style="justify-content:space-between;padding:5px 0;'
-            f'border-bottom:1px solid var(--rule)">'
+            f'<div class="datarow">'
             f'<span class="mono">{esc(profile.get("name", "?"))}</span>'
             f'<span>{state}</span>'
             f'<button class="btn sm" data-job="preflight" '
             f'data-param-profile="{esc(profile.get("name", ""))}">preflight</button></div>')
-    return ('<div class="body"><p class="muted" style="margin-top:0">'
+    return ('<div class="body"><p class="muted">'
             "Preflight answers whether a tick would work right now, under a given profile: "
             "the difference between an environment problem and a factory problem.</p>"
             + "".join(rows) + "</div>")
@@ -429,7 +440,7 @@ def gates(root: str = ".") -> str:
             metric("clears a finding", " / ".join(g["clearing"]), "needs-info does not", ""),
             metric("max fix rounds", str(policy.max_fix_rounds), "then escalate", ""),
         ]),
-        '<div class="grid g2" style="margin-top:14px">',
+        '<div class="grid g2 mt16">',
         panel("quality-gate.md", doc(markdown.render(g["quality_gate"])) if g["quality_gate"]
               else empty("missing", "factory/gates/quality-gate.md"),
               meta=g["gate_file_sha"], action=button("Doctor", "doctor", kind="sm")),
@@ -471,15 +482,14 @@ def policy(root: str = ".", selected: str = "") -> str:
     if current:
         editor = panel("", (
             f'<label class="field"><span>proposed {esc(current["name"])}</span>'
-            f'<textarea id="policy-text" spellcheck="false" rows="22" '
-            f'style="min-height:360px">{esc(current["raw"])}</textarea></label>'
+            f'<textarea id="policy-text" spellcheck="false" rows="22" class="tall">{esc(current["raw"])}</textarea></label>'
             f'<div class="hint">Validated before it can be staged. Staging writes nothing; '
             f'apply writes a backup first and appends an audit line. Two steps, on purpose.</div>'
-            f'<div class="row" style="margin-top:12px">'
+            f'<div class="row mt12">'
             f'<button class="btn primary" id="policy-stage" '
             f'data-policy="{esc(current["name"])}">Validate &amp; stage</button>'
             f'<span id="policy-state" class="muted"></span></div>'
-            f'<div id="policy-diff" style="margin-top:12px"></div>'), flush=False,
+            f'<div id="policy-diff" class="mt12"></div>'), flush=False,
             meta=f"sha {esc(current['sha'][:12])}", action=file_tabs)
     body = [
         head("Policy",
@@ -487,7 +497,7 @@ def policy(root: str = ".", selected: str = "") -> str:
              "change them through stage → diff → apply, and every change is backed up and audited.",
              crumb="Govern / Policy"),
         '<div class="grid g-12">',
-        '<div class="grid" style="gap:16px;align-content:start">',
+        '<div class="grid stack">',
         panel("Policy files", table(
             [("file", ""), ("rules", "num"), ("bytes", "num")],
             [row(raw(a(f"/policy?file={f['name']}", f["name"]),
