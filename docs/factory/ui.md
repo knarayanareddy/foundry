@@ -345,6 +345,13 @@ three steps, not one:
 What the console will never do: merge, push, close a ticket, delete evidence, or
 run an arbitrary command. Those stay human acts with human evidence.
 
+The same registry is the only write surface an assistant gets. `python3 -m
+factory.mcp` publishes the console's reads and its named jobs over the Model
+Context Protocol, so a desktop agent can ask what is blocking the gate or start a
+simulation — through the same `resolve()` whitelist and into the same audit trail
+as a click. There is no tool that takes a command, a path or an argv, and policy
+edits are not exposed at all. See `mcp.md`.
+
 ## The client
 
 `assets/app.js` is the whole client, ~450 lines, no framework: theme, density and

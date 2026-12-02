@@ -115,10 +115,9 @@ first, and handing that to a model would delete the safeguard.
 
 ## 5. Plan, if you want it
 
-**Phase 1 (recommended, ~half a day):** `mcp.py` in `factory/` — stdio JSON-RPC, the six
-read tools and the two job tools; a test that spawns the process, performs the
-handshake, lists tools, calls each read tool and starts one job against a temp
-root (stdio tests are just pipes, so this is genuinely end-to-end); a `mcp.md` page beside this one with the `mcp.json` snippet; a section in `ui.md`.
+**Phase 1 — done.** `mcp.py` in `factory/`, stdio JSON-RPC, nine tools (seven
+read, one to start a named job, one to read its log), `mcp.md` beside this page,
+and 21 tests that spawn the process and drive it over real pipes.
 
 **Phase 2 (~half a day, optional):** the same tool set over `POST /mcp` (HTTP
 transport) so it needs no local-command permission, mounted behind the existing
