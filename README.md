@@ -30,7 +30,7 @@ make status-page             # evidence/final/status.html + evidence/report.html
 make protect-check           # is `main` protected as governance §5 says? (exit 1 = no)
 make doctor                  # environment sanity (python, git, gh, tokens)
 make dev                     # run Pulse locally (needs PULSE_API_TOKEN)
-make ui                      # the machine room: 15 screens + audited jobs → http://localhost:8770
+make ui                      # the console: 15 screens + audited jobs → http://localhost:8770
 make dashboard               # read-only evidence server: runs, traces, evals, spend → :8765
 ```
 

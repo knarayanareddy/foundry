@@ -1,4 +1,4 @@
-"""The machine room — a read/write HTTP surface for the whole factory.
+"""The console — a read/write HTTP surface for the whole factory.
 
 Two kinds of request, and the split is the security model:
 
@@ -413,7 +413,7 @@ def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, root: str = ".",
         return 2
     server = FoundryServer(host, port, root, quiet=quiet)
     actual = server.server_address[1]
-    print(f"foundry machine room on http://{host}:{actual}  "
+    print(f"foundry console on http://{host}:{actual}  "
           f"(root {server.root}; GET renders, POST runs named jobs)\n"
           f"  /deck /runs /tickets /gates /policy /access /models /library /monitor\n"
           f"  /evals /review /evidence /security /setup /jobs", flush=True)
@@ -430,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     parser = argparse.ArgumentParser(
         prog="foundry-ui",
-        description="The factory machine room: every screen, and every job behind a name.")
+        description="The factory console: every screen, and every job behind a name.")
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--root", default=".")

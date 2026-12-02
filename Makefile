@@ -20,7 +20,7 @@ help:
 	@echo "make verify-ledger RUN=<run-id>  verify a run's audit ledger chain"
 	@echo "make status-page  KPI page -> evidence/final/ + evidence report -> evidence/report.html"
 	@echo "make dashboard    read-only dashboard: runs, traces, evals, spend (http://localhost:8765)"
-	@echo "make ui           the machine room: every screen + allowlisted jobs (http://localhost:8770)"
+	@echo "make ui           the console: every screen + allowlisted jobs (http://localhost:8770)"
 	@echo "make policy-equivalence  G4b: JSON engine vs real opa -> evidence/live/ artifact (needs opa)"
 	@echo "make shadow-audit        G4b: audit the shadow week -> cutover-gate artifact"
 	@echo "make g4-verify           G4 board: PROVEN/OPEN per item from evidence/live/ artifacts (exit 0 = closed)"

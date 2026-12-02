@@ -1,4 +1,4 @@
-"""The machine room: screens, jobs, writes, and the refusals.
+"""The console: screens, jobs, writes, and the refusals.
 
 The UI is a write surface in a repo whose invariant is "nothing mutates
 evidence quietly". So the tests are mostly about what it *cannot* do: unknown
