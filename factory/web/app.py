@@ -28,12 +28,36 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from .components import esc
 
 from .. import review as reviewpass
-from . import components, data, fmt, jobs, policyedit, screens
-from . import screens_ops, screens_proof, screens_setup, screens_style
+from . import components, data, fmt, jobs, policyedit, registry, screens
+from . import screens_map, screens_ops, screens_proof, screens_setup, screens_style
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8770
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+
+#: Screens whose renderer is `renderer(root)`. Kept at module scope, not inside
+#: the handler, so a test can hold it against `registry.DESTINATIONS`: a screen
+#: the rail cannot reach is a bug, and so is a destination with no route.
+SIMPLE_SCREENS = {
+    "deck": screens.deck,
+    "tickets": screens.tickets,
+    "gates": screens.gates,
+    "access": screens_ops.access,
+    "models": screens_ops.models,
+    "monitor": screens_ops.monitor,
+    "evals": screens_proof.evals,
+    "review": screens_proof.review,
+    "evidence": screens_proof.evidence,
+    "security": screens_proof.security,
+    "setup": screens_setup.setup,
+    "style": screens_style.style,
+}
+
+#: Screens that read a parameter, or have detail routes under them.
+SPECIAL_SCREENS = ("runs", "policy", "library", "evidence", "security", "jobs", "map")
+
+#: Every slug this server renders at "/<slug>".
+SERVED_SCREENS = tuple(SIMPLE_SCREENS) + SPECIAL_SCREENS
 MAX_BODY = 2 * 1024 * 1024
 
 
@@ -223,20 +247,6 @@ class Handler(BaseHTTPRequestHandler):
             self._page("jobs", page, head_only)
             return
 
-        simple = {
-            "deck": (screens.deck, "", None),
-            "tickets": (screens.tickets, "", None),
-            "gates": (screens.gates, "", None),
-            "access": (screens_ops.access, "", None),
-            "models": (screens_ops.models, "", None),
-            "monitor": (screens_ops.monitor, "", None),
-            "evals": (screens_proof.evals, "", None),
-            "review": (screens_proof.review, "", None),
-            "evidence": (screens_proof.evidence, "", None),
-            "security": (screens_proof.security, "", None),
-            "setup": (screens_setup.setup, "", None),
-            "style": (screens_style.style, "", None),
-        }
         tab = query.get("tab", "")
         if slug == "runs":
             content = screens.runs(root, query.get("q", ""), tab)
@@ -252,8 +262,11 @@ class Handler(BaseHTTPRequestHandler):
         elif slug in ("evidence", "security"):
             content = {"evidence": screens_proof.evidence,
                        "security": screens_proof.security}[slug](root, tab)
-        elif slug in simple:
-            content = simple[slug][0](root)
+        elif slug == "map":
+            content = screens_map.map_screen(root, query.get("node", ""),
+                                             query.get("kind", ""), query.get("q", ""))
+        elif slug in SIMPLE_SCREENS:
+            content = SIMPLE_SCREENS[slug](root)
         elif slug == "jobs":
             content = screens_setup.jobs_page(root)
         else:
@@ -474,10 +487,10 @@ def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, root: str = ".",
         return 2
     server = FoundryServer(host, port, root, quiet=quiet)
     actual = server.server_address[1]
+    served = " ".join(f"/{slug}" for slug in registry.slugs())
     print(f"foundry console on http://{host}:{actual}  "
           f"(root {server.root}; GET renders, POST runs named jobs)\n"
-          f"  /deck /runs /tickets /gates /policy /access /models /library /monitor\n"
-          f"  /evals /review /evidence /security /setup /jobs /style", flush=True)
+          f"  {served}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

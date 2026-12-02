@@ -9,13 +9,15 @@ UI nobody has thought about.
 import http.client
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
 import unittest
 from html.parser import HTMLParser
 
-from factory.web import app, components, data, jobs, markdown, policyedit
+from factory.web import (app, components, data, jobs, mapdata, markdown, policyedit,
+                         registry, screens_map)
 from factory.web import fmt as fmt_mod
 from factory.web import screens, screens_ops, screens_proof, screens_setup
 
@@ -112,13 +114,13 @@ class StructureTests(unittest.TestCase):
                 self.assertIn(f'href="/{name}" aria-current="page"', page)
 
     def test_every_nav_group_ships_open(self) -> None:
-        """A first-time visitor sees all fifteen destinations. Four groups
-        arriving folded hid twelve screens behind four unlabelled words, which
-        read as a broken sidebar."""
+        """A first-time visitor sees every destination. Five groups arriving
+        folded hid twelve screens behind five unlabelled words, which read as a
+        broken sidebar."""
         html = components.nav("deck")
-        self.assertEqual(html.count("<details"), 5)
-        self.assertEqual(html.count("<details class=\"grp\" open>"), 5)
-        self.assertEqual(html.count("<a href=\"/"), 16)
+        self.assertEqual(html.count("<details"), len(registry.GROUPS))
+        self.assertEqual(html.count("<details class=\"grp\" open>"), len(registry.GROUPS))
+        self.assertEqual(html.count("<a href=\"/"), len(registry.DESTINATIONS))
 
     def test_a_collapsed_rail_can_still_be_read(self) -> None:
         """Collapsed is icons only, so the client peeks it open; the labels must
@@ -365,6 +367,38 @@ class StructureTests(unittest.TestCase):
         self.assertIsNone(screens_ops.library(ROOT, "nope"))
 
 
+def _segment_hits(a: tuple[int, int], b: tuple[int, int],
+                  rect: tuple[int, int, int, int]) -> bool:
+    """Does the segment a→b pass through the interior of `rect`?
+
+    Axis-aligned segments only, which is all `_route` produces: a horizontal run
+    is checked against the rect's vertical span, a vertical run against its
+    horizontal span, and the ends are excluded so touching a border is fine."""
+    x0, y0, x1, y1 = rect
+    (ax, ay), (bx, by) = a, b
+    if ay == by:
+        if not y0 < ay < y1:
+            return False
+        lo, hi = sorted((ax, bx))
+        return lo < x1 and hi > x0
+    if ax == bx:
+        if not x0 < ax < x1:
+            return False
+        lo, hi = sorted((ay, by))
+        return lo < y1 and hi > y0
+    return False
+
+
+def _on_edge(point: tuple[int, int], origin: tuple[int, int]) -> bool:
+    """Is `point` on the perimeter of the node whose top-left is `origin`?"""
+    x, y = point
+    ox, oy = origin
+    w, h = screens_map.NODE_W, screens_map.NODE_H
+    inside_x = ox <= x <= ox + w
+    inside_y = oy <= y <= oy + h
+    return (inside_x and y in (oy, oy + h)) or (inside_y and x in (ox, ox + w))
+
+
 def _empty_root() -> str:
     """A throwaway root with no evidence, so "nothing is stuck" can be tested
     without depending on the repository's own run directory."""
@@ -372,6 +406,165 @@ def _empty_root() -> str:
     path = tempfile.mkdtemp(prefix="foundry-empty-")
     os.makedirs(os.path.join(path, "evidence", "runs"))
     return path
+
+class RegistryTests(unittest.TestCase):
+    """One table for the chrome. The rail, the palette, the title, the
+    breadcrumb and the accent are five renderings of it, so the tests are about
+    the table telling the truth rather than about any one rendering."""
+
+    def test_the_table_has_no_lies_in_it(self) -> None:
+        self.assertEqual(registry.problems(), [])
+
+    def test_every_destination_is_a_screen_the_server_serves(self) -> None:
+        self.assertEqual(set(registry.slugs()), set(app.SERVED_SCREENS),
+                         "the rail and the router disagree about what exists")
+
+    def test_every_destination_renders_and_marks_itself(self) -> None:
+        for slug in registry.slugs():
+            body = app.SERVED_SCREENS and self._render(slug)
+            self.assertIn(f'data-screen="{slug}"', body)
+            self.assertIn('aria-current="page"', body)
+            self.assertIn(f"<title>{components.esc(registry.label(slug))} · Foundry console",
+                          body)
+
+    def _render(self, slug: str) -> str:
+        if slug == "runs":
+            content = screens.runs(ROOT)
+        elif slug == "map":
+            content = screens_map.map_screen(ROOT)
+        elif slug == "policy":
+            content = screens.policy(ROOT)
+        elif slug == "library":
+            content = screens_ops.library(ROOT)
+        elif slug in ("evidence", "security"):
+            content = {"evidence": screens_proof.evidence,
+                       "security": screens_proof.security}[slug](ROOT)
+        elif slug == "jobs":
+            content = screens_setup.jobs_page(ROOT)
+        else:
+            content = app.SIMPLE_SCREENS[slug](ROOT)
+        return components.page(slug, content)
+
+    def test_the_rail_and_the_palette_reach_the_same_places(self) -> None:
+        rail = [slug for _group, items in components.NAV for slug, _l, _i in items]
+        palette = [slug for slug in registry.slugs()
+                   if f'href="/{slug}" data-palette-item' in components.palette_list()]
+        self.assertEqual(rail, list(registry.slugs()))
+        self.assertEqual(palette, rail)
+
+    def test_a_screen_without_a_question_is_a_bug(self) -> None:
+        broken = [d.slug for d in registry.DESTINATIONS if not d.question]
+        self.assertEqual(broken, [])
+
+    def test_every_group_in_the_table_is_a_rail_group(self) -> None:
+        self.assertEqual({d.group for d in registry.DESTINATIONS}, set(registry.GROUPS))
+        self.assertEqual([g for g, _items in components.NAV], list(registry.GROUPS))
+
+    def test_a_label_and_group_fall_back_rather_than_explode(self) -> None:
+        self.assertEqual(components.label_of("no-such-screen"), "No Such Screen")
+        self.assertEqual(components.group_of("no-such-screen"), "observe")
+
+
+class MapTests(unittest.TestCase):
+    """The map is a picture of a contract, so the tests are about it staying
+    linked to that contract: every node exists, every node points at a screen
+    that exists, and the drawing carries no second copy of the truth."""
+
+    def test_the_model_agrees_with_the_registry_and_itself(self) -> None:
+        self.assertEqual(mapdata.problems(app.SERVED_SCREENS), [])
+
+    def test_every_node_is_drawn_and_readable(self) -> None:
+        html = screens_map.map_screen(ROOT)
+        for node in mapdata.NODES:
+            self.assertIn(f'data-id="{node["id"]}"', html)
+            self.assertIn(f'data-panel="{node["id"]}"', html)
+            self.assertIn(f'href="/map?node={node["id"]}"', html)
+
+    def test_a_node_link_is_a_url_that_works_without_the_script(self) -> None:
+        html = screens_map.map_screen(ROOT, node="review")
+        self.assertNotIn('id="map-detail" hidden', html)
+        self.assertEqual(html.count('<article class="map-panel"'), len(mapdata.NODES))
+        shown = [n["id"] for n in mapdata.NODES
+                 if f'data-panel="{n["id"]}" id="panel-{n["id"]}">' in html]
+        self.assertEqual(shown, ["review"])
+
+    def test_an_unknown_node_is_not_invented(self) -> None:
+        html = screens_map.map_screen(ROOT, node="../../etc/passwd")
+        self.assertNotIn('id="map-detail" hidden', html.replace('id="map-detail" hidden', ""))
+        self.assertIn('data-open=""', html)
+
+    def test_the_kind_filter_dims_without_removing(self) -> None:
+        html = screens_map.map_screen(ROOT, kind="gate")
+        self.assertEqual(html.count(" is-dim"), len(mapdata.NODES) - len(
+            [n for n in mapdata.NODES if n["kind"] == "gate"]))
+        self.assertIn("Showing gates", html)
+        self.assertEqual(html.count('class="node k-gate'), len(
+            [n for n in mapdata.NODES if n["kind"] == "gate"]))
+
+    def test_search_dims_by_the_words_on_the_node(self) -> None:
+        html = screens_map.map_screen(ROOT, query="sealed")
+        self.assertIn("matching", html)
+        found = html.count(" is-dim") < len(mapdata.NODES)
+        self.assertTrue(found, "a search that dims everything is a broken search")
+        self.assertIn('data-id="sealed"', html)
+
+    def test_an_unknown_kind_is_ignored_rather_than_trusted(self) -> None:
+        html = screens_map.map_screen(ROOT, kind="<script>")
+        self.assertNotIn("<script>", html)
+        self.assertNotIn(" is-dim", html)
+
+    def test_the_drawing_carries_no_counts(self) -> None:
+        """The picture says what the machine is; the overview says how it is
+        doing. If a number appears inside the SVG, those two have merged."""
+        html = screens_map.map_screen(ROOT)
+        svg = html[html.index("<svg"):html.index("</svg>")]
+        self.assertNotRegex(svg, r">\s*\d+\s*<")
+
+    def test_no_route_crosses_a_node_that_is_not_its_own(self) -> None:
+        """The whole reason the layout is data and the routing is code: a line
+        that runs through a third box is a lie about what connects to what."""
+        pos = screens_map._positions()
+        rects = {nid: (x, y, x + screens_map.NODE_W, y + screens_map.NODE_H)
+                 for nid, (x, y) in pos.items()}
+        for start, end, kind, _label in mapdata.EDGES:
+            _d, points = screens_map._route(*pos[start], *pos[end], kind)
+            for a, b in zip(points, points[1:]):
+                for node_id, (x0, y0, x1, y1) in rects.items():
+                    if node_id in (start, end):
+                        continue
+                    if _segment_hits(a, b, (x0, y0, x1, y1)):
+                        self.fail(f"the {start}→{end} route crosses {node_id}")
+
+    def test_no_two_nodes_overlap(self) -> None:
+        pos = screens_map._positions()
+        boxes = [(nid, x, y, x + screens_map.NODE_W, y + screens_map.NODE_H)
+                 for nid, (x, y) in pos.items()]
+        for i, (id_a, ax0, ay0, ax1, ay1) in enumerate(boxes):
+            for id_b, bx0, by0, bx1, by1 in boxes[i + 1:]:
+                overlap = ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1
+                self.assertFalse(overlap, f"{id_a} overlaps {id_b}")
+
+    def test_every_edge_touches_both_boxes_it_joins(self) -> None:
+        pos = screens_map._positions()
+        for start, end, kind, _label in mapdata.EDGES:
+            _d, points = screens_map._route(*pos[start], *pos[end], kind)
+            sx, sy = pos[start]
+            tx, ty = pos[end]
+            self.assertTrue(_on_edge(points[0], (sx, sy)), f"{start} does not start on itself")
+            self.assertTrue(_on_edge(points[-1], (tx, ty)), f"{end} does not end on itself")
+
+    def test_the_drawing_fits_its_own_viewbox(self) -> None:
+        html = screens_map.map_screen(ROOT)
+        width, height = (int(v) for v in re.search(r'viewBox="0 0 (\d+) (\d+)"', html).groups())
+        for node_id, (x, y) in screens_map._positions().items():
+            self.assertLessEqual(x + screens_map.NODE_W, width, node_id)
+            self.assertLessEqual(y + screens_map.NODE_H, height, node_id)
+
+    def test_the_page_does_not_claim_a_canvas_or_a_drag(self) -> None:
+        body = app.SERVED_SCREENS and screens_map.map_screen(ROOT)
+        for claim in ("drag", "pinch", "minimap", "zoom"):
+            self.assertNotIn(claim, body.lower())
+
 
 class StopReasonTests(unittest.TestCase):
     """The rollup is a reading of evidence, so the tests are about what it

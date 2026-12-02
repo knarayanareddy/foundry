@@ -339,6 +339,86 @@
   });
   hook(bindJobs);
 
+  /* ── 8. the map ─────────────────────────────────────────────────────── */
+  /* Every node is a real link to `/map?node=<id>`, and the server renders that
+     node's panel under the map. This upgrades the click to a dialog over the
+     picture you are reading, and keeps the address in step — so a link copied
+     out of this state still opens the same node for someone without a script. */
+  const bindMap = () => {
+    const dialog = $("#map-dialog");
+    const panels = $("#map-panels");
+    const detail = $("#map-detail");
+    const svg = $(".map-card svg.map");
+    if (!dialog || !panels || !svg) return;
+    /* the ids come from our own markup, never from the address bar */
+    const articleFor = (id) => panels.querySelector(`[data-panel="${id}"]`);
+    const address = (id) => {
+      const url = new URL(location.href);
+      url.pathname = "/map";
+      if (id) url.searchParams.set("node", id);
+      else url.searchParams.delete("node");
+      try { history.replaceState({}, "", url.pathname + url.search); } catch { /* a file:// page */ }
+    };
+    const mark = (id) => $$(".map .node").forEach(
+      (n) => n.classList.toggle("is-current", n.dataset.id === id));
+
+    const shut = () => {
+      try {
+        if (dialog.close) dialog.close();
+        else dialog.removeAttribute("open");
+      } catch (err) { dialog.removeAttribute("open"); }
+      if (dialog.hasAttribute("open")) dialog.removeAttribute("open");
+    };
+
+    const openNode = (id) => {
+      const source = articleFor(id);
+      if (!source) return false;
+      const copy = source.cloneNode(true);
+      copy.removeAttribute("hidden");
+      copy.removeAttribute("id");
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "btn ghost sm close";
+      close.textContent = "Close";
+      close.addEventListener("click", () => shut());
+      dialog.replaceChildren(close, copy);
+      try {
+        if (typeof dialog.showModal === "function") dialog.showModal();
+        else dialog.setAttribute("open", "");
+      } catch (err) { dialog.setAttribute("open", ""); }
+      mark(id);
+      address(id);
+      return true;
+    };
+
+    svg.addEventListener("click", (event) => {
+      const link = event.target.closest("a.node");
+      if (!link || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!openNode(link.dataset.id)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    });
+
+    /* Clicking the backdrop closes; Escape is the dialog's own business. */
+    dialog.addEventListener("click", (event) => { if (event.target === dialog) shut(); });
+    dialog.addEventListener("close", () => {
+      mark(null);
+      address(null);
+      const closeBtn = dialog.querySelector(".close");
+      if (closeBtn) closeBtn.blur();
+    });
+
+    /* Arriving on `?node=`: the server already drew the panel, so open it here
+       and drop the inline copy the no-script path needed. */
+    const initial = new URLSearchParams(location.search).get("node");
+    if (initial && articleFor(initial)) {
+      if (detail) detail.hidden = true;
+      openNode(initial);
+    }
+  };
+  hook(bindMap);
+
   /* ── 4. policy: validate → stage → apply ──────────────────────────── */
   const bindPolicy = () => {
   const stageButton = $("#policy-stage");

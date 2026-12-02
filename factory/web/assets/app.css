@@ -1259,6 +1259,84 @@ main.content { view-transition-name: content; }
   ::view-transition-old(content), ::view-transition-new(content) { animation: none !important; }
 }
 
+/* ── the map: one machine, drawn from data ──────────────────────────── */
+/* Geometry lives in `mapdata`/`screens_map`: the SVG is sized in pixels and
+   never scaled, so a node label stays at 13px on every screen. A narrow window
+   scrolls the drawing rather than shrinking the type. */
+.map-card .body { padding: 4px 0 0; }
+.map-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
+.map { display: block; font-family: var(--sans); }
+.map .colt { font-size: var(--fs-13); font-weight: 650; fill: var(--text-2); }
+.map .coln { font-size: var(--fs-11); fill: var(--text-3); }
+
+.node { --c: var(--text-3); cursor: pointer; }
+.node .box {
+  fill: var(--surface); stroke: var(--border); stroke-width: 1;
+  transition: fill var(--dur-fast) var(--ease), stroke var(--dur-fast) var(--ease);
+}
+.node .bar { fill: var(--c); }
+.node .ngate { font-size: var(--fs-11); font-weight: 600; letter-spacing: .06em; fill: var(--text-3); }
+.node .nlab { font-size: var(--fs-13); font-weight: 620; fill: var(--text); }
+.node .stopmark { fill: var(--c); opacity: .7; }
+.node:hover .box { fill: var(--surface-3); stroke: var(--border-strong); }
+.node:focus { outline: none; }
+.node:focus-visible .box { stroke: var(--accent); stroke-width: 2; }
+.node.is-current .box { stroke: var(--c); stroke-width: 2; }
+.node.is-dim { opacity: .26; }
+
+.k-gate { --c: var(--hue-govern); }
+.k-lane { --c: var(--hue-operate); }
+.k-control { --c: var(--hue-configure); }
+.k-proof { --c: var(--hue-prove); }
+.k-state { --c: var(--hue-observe); }
+.k-state.is-ok { --c: var(--ok); }
+.k-state.is-warn { --c: var(--warn); }
+
+.edge { fill: none; stroke: var(--border-strong); stroke-width: 1.5; }
+.e-loop, .e-stop { stroke: var(--text-3); stroke-dasharray: 5 4; }
+.arrow { fill: var(--border-strong); }
+.arrow-soft { fill: var(--text-3); }
+.map-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; }
+.map-legend .lg { width: 9px; height: 9px; border-radius: 2px; display: inline-block; background: var(--c); }
+.map-legend span { display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-12); }
+.map-legend .k-gate, .map-legend .k-lane, .map-legend .k-control,
+.map-legend .k-proof, .map-legend .k-state { --c: var(--text-3); }
+.map-legend .k-gate { --c: var(--hue-govern); }
+.map-legend .k-lane { --c: var(--hue-operate); }
+.map-legend .k-control { --c: var(--hue-configure); }
+.map-legend .k-proof { --c: var(--hue-prove); }
+.map-legend .k-state { --c: var(--hue-observe); }
+
+.mappill {
+  margin: 0 0 12px; padding: 8px 12px; border-radius: var(--radius-pill);
+  background: var(--surface-3); border: 1px solid var(--border);
+  font-size: var(--fs-12); color: var(--text-2);
+}
+.mappill a { margin-left: 6px; }
+
+.map-panel h3 { font-size: var(--fs-16); margin-bottom: 2px; }
+.map-panel .map-kind { font-size: var(--fs-12); color: var(--text-3); margin-bottom: 10px; }
+.map-panel .mrow {
+  display: grid; grid-template-columns: 160px 1fr; gap: 12px;
+  padding: 10px 0; border-top: 1px solid var(--border);
+}
+.map-panel .mk { font-size: var(--fs-12); color: var(--text-3); }
+.map-panel .mv { font-size: var(--fs-13); color: var(--text); }
+.map-panel .mv code {
+  padding: 1px 4px; font-family: var(--mono); font-size: var(--fs-12);
+  background: var(--surface-3); border: 1px solid var(--border); border-radius: 4px;
+}
+
+.map-dialog {
+  width: min(640px, 92vw); max-height: 84vh; padding: 0; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: var(--radius); box-shadow: 0 24px 64px rgba(0, 0, 0, .45);
+}
+.map-dialog[open] { padding: 20px 24px 24px; }
+.map-dialog .map-panel { padding: 0; }
+.map-dialog .close { position: absolute; top: 10px; right: 10px; }
+.map-dialog::backdrop { background: rgba(2, 5, 9, .62); }
+
 @media print {
   .side, .topbar, .ticker, .tabs, .actions { display: none !important; }
   .app { display: block; height: auto; }

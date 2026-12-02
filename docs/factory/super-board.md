@@ -318,9 +318,17 @@ The plan I would defend, smallest first:
    rides on the MCP board call. On this evidence directory: 34 stuck runs, four
    causes — 13 no acceptance criteria, 13 open design questions, 4 failed checks,
    4 exhausted budgets.
-2. **6.4** (an hour): the screens registry plus the test.
-3. **6.1** (two days): the map screen over the registry from step 2, with dialogs,
-   dim-search and `#node` deep links; canvas explicitly out of scope.
+2. **6.4** — **done.** `factory/web/registry.py` is one row per destination
+   (label, rail verb, icon, and the question the screen answers). The rail, the
+   palette, the title, the breadcrumb and `<body data-group>` read it, and the
+   tests hold it against the router in both directions: a screen served without a
+   row fails, and so does a row with no screen.
+3. **6.1** — **done.** `/map`: 17 nodes (seven gates, four lanes, four rules,
+   three endings) over four columns, with a dialog per node answering *when /
+   what / what it writes / what stops here / where the contract lives*. Search and
+   a kind filter dim rather than remove, `?node=` deep links open the same panel
+   with or without the script, and the geometry is tested: no route crosses a box
+   that is not its own. Canvas, drag and zoom are not in it — as agreed.
 4. Only then, if the map is used: a "Contract" mode that overlays live counts on
    the same nodes (34 of 54 runs stopped at gate 4), which turns the picture into
    the one thing neither product has — a map you can read *state* off.

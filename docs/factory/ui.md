@@ -78,16 +78,16 @@ it does:
 - **The rail collapses, and never hides itself.** The `⇤` button in the rail
   head (and `[` on the keyboard) toggles between 244px and a 68px icon rail. The
   choice is stored in `localStorage.foundry.rail`, and nothing collapses by
-  viewport width: a rail that folded itself on a 1100px window showed fifteen
-  unlabelled glyphs, which is what "the tabs window is dark and I cannot see any
-  options" looked like in practice.
+  viewport width: a rail that folded itself on a 1100px window showed a column
+  of unlabelled glyphs, which is what "the tabs window is dark and I cannot see
+  any options" looked like in practice.
 - **A collapsed rail peeks.** Hover or keyboard focus expands it back to full
   width over the canvas (`app[data-rail-peek]`), labels and counts restored. No
   destination is ever an icon with no name: every link also carries a `title`.
 - **Every group ships open.** The five verbs (Observe, Govern, Operate, Prove,
   Configure) are native `<details>` elements, so they fold without JavaScript.
-  They arrive open, because a first-time visitor has to be able to read all
-  fifteen destinations without guessing which of five words hides them; the
+  They arrive open, because a first-time visitor has to be able to read every
+  destination without guessing which of five words hides them; the
   script then folds only the groups a person folded, and never the one holding
   the current screen.
 - **The top bar is utility, not navigation.** Search (the command palette),
@@ -293,28 +293,37 @@ vocabulary and its client-side platform were declined, with the reasons recorded
 in that review. Two thirds of it already existed here, which is the useful part
 of the answer.
 
-## The fifteen screens
+## The screens
+
+The table below is prose; the truth is `factory/web/registry.py`, one row per
+destination with the label, the rail verb, the icon and the one question the
+screen answers. The rail, the command palette, the page title, the breadcrumb
+and `<body data-group>` (which picks the section accent) are all renderings of
+that file, and `test_web` fails if a screen is served without a row, or a row
+exists with no screen behind it. Adding a screen is: write it, add a row, add it
+to `SIMPLE_SCREENS` or `SPECIAL_SCREENS` in `app.py`.
 
 | # | screen | the question it answers | tabs |
 |---|---|---|---|
 | 01 | **Overview** | what is happening now: throughput, spend, gate pass rate, integrity, eval health, readiness — and **why runs stopped**, grouped by cause with the next step for each | - |
-| 02 | **Runs** | every run on disk | All runs / Agent-done / Needs a human / No chain |
-| 02·1 | **Run detail** | one run, verified | Trace / Artifacts / Ledger / Budget |
-| 03 | **Tickets** | which tickets have evidence, and why this is *not* the forge queue | - |
-| 04 | **Quality gate** | the contract: what blocks "done", what is flagged, which dispositions clear a finding | - |
-| 05 | **Policy** | admission, budget, paths, stages, tools, read, stage, diff, apply, revert | file switcher on the editor |
-| 06 | **Access** | members, roles, teams, OIDC presence, the files governance protects | - |
-| 07 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | - |
-| 08 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
-| 09 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | - |
-| 10 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored | - |
-| 11 | **Review** | run the first-party pass on the branch, or paste any diff | - |
-| 12 | **Evidence** | every chain, verified before shown; sealed exports; G4 artifacts | Chains / Sealed & live / Decisions |
-| 13 | **Security** | secret patterns, the entropy rule, the allowlist, scan artifacts | Patterns / Allowlist / Scans |
-| 14 | **Setup** | nine steps from clone to working loop, each state checked on this request | - |
-| 15 | **Job log** | the registry of things a button may do, and the audit trail of what it did | - |
+| 02 | **Map** | the machine in the order it runs: seven gates, three endings, four rules in force throughout | - |
+| 03 | **Runs** | every run on disk | All runs / Agent-done / Needs a human / No chain |
+| 03·1 | **Run detail** | one run, verified | Trace / Artifacts / Ledger / Budget |
+| 04 | **Tickets** | which tickets have evidence, and why this is *not* the forge queue | - |
+| 05 | **Quality gate** | the contract: what blocks "done", what is flagged, which dispositions clear a finding | - |
+| 06 | **Policy** | admission, budget, paths, stages, tools, read, stage, diff, apply, revert | file switcher on the editor |
+| 07 | **Access** | members, roles, teams, OIDC presence, the files governance protects | - |
+| 08 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | - |
+| 09 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
+| 10 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | - |
+| 11 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored | - |
+| 12 | **Review** | run the first-party pass on the branch, or paste any diff | - |
+| 13 | **Evidence** | every chain, verified before shown; sealed exports; G4 artifacts | Chains / Sealed & live / Decisions |
+| 14 | **Security** | secret patterns, the entropy rule, the allowlist, scan artifacts | Patterns / Allowlist / Scans |
+| 15 | **Setup** | nine steps from clone to working loop, each state checked on this request | - |
+| 16 | **Job log** | the registry of things a button may do, and the audit trail of what it did | - |
 
-| 16 | **Design system** | every component in every state, drawn by the same functions the screens call | tabs / facets / buttons / chips, as samples |
+| 17 | **Design system** | every component in every state, drawn by the same functions the screens call | tabs / facets / buttons / chips, as samples |
 ## Why a run stopped, and what unblocks it
 
 The overview's second panel is not a chart of outcomes; it is a reading of the
@@ -337,6 +346,41 @@ table, the cause on each row of `Runs → Needs a human`, and the
 `What this run needs` panel at the top of a stopped run's page. The MCP board
 tool returns it too, so an assistant and the screen cannot disagree about why
 the factory is stuck.
+
+## The map
+
+`/map` is the only screen that draws rather than tabulates, and it is built to
+the same rules as the rest: server-rendered, no dependency, no second copy of
+the truth.
+
+- **The model is a Python file.** `factory/web/mapdata.py` holds 17 nodes — seven
+  gates, four lanes of work, four rules in force throughout, and the three
+  endings — with, for each, *when it runs, what it does, what it writes, what
+  stops there, and where the contract lives*. `problems()` refuses a node with an
+  empty field, a gate with no number, an edge naming a node that is not there, an
+  orphan, or a "read it here" link to a screen the server does not serve.
+- **The routing is code, the layout is data.** Four columns in the order a run
+  meets them, a band underneath for what is true the whole time. `_route()` is
+  the only place an edge becomes a line, and `test_web` uses it to assert
+  something a hand-drawn diagram always loses: no route crosses a box that is not
+  its own, no two boxes overlap, every edge starts and ends on the node it joins,
+  and nothing sticks out of the `viewBox`.
+- **A node is a link first.** With the script, a click clones the node's
+  server-rendered panel into a `<dialog>` and puts `?node=` in the address;
+  closing gives the address back. Without it, the click is an ordinary
+  navigation and the server renders the same panel under the map — one rendering,
+  two placements, so they cannot disagree.
+- **Search and kind filter are URL state**, like every other filter here:
+  `?kind=gate&q=sealed` dims the other nodes instead of removing them, so the
+  picture never reflows while you are reading it, and a filtered view is a link
+  you can send someone.
+- **It carries no counts, on purpose.** A number on the map would be one more
+  thing to keep true; the overview says how the factory is doing, the map says
+  what it is. That is why the geometry test can be exact: nothing here depends on
+  a run.
+
+The drawing is 904×496 CSS pixels and is never scaled — a narrow window scrolls
+it rather than shrinking 13px labels below the readable floor.
 
 ## The write model
 
@@ -418,9 +462,11 @@ Three things about it were learned by using it, not by testing it:
   the screen either.
 - **The client has its own end-to-end check.** `make e2e` drives the server over
   HTTP and cannot see a click, so `scripts/softnav.mjs` runs the client in jsdom
-  against this console's own documents: 23 checks covering the swap, the
+  against this console's own documents: 38 checks covering the swap, the
   re-binding of page hooks after it, the warmed destination, the filter form, the
-  fallback, and modified clicks. It is not in `make ci` because the build stays
+  fallback, modified clicks, and the map — a node click filling the dialog,
+  the address following it, closing giving the address back, and a `?node=` link
+  opening the same panel with the script and without it. It is not in `make ci` because the build stays
   dependency-free — run it with `npm i --no-save jsdom && node scripts/softnav.mjs`.
 
 No CDN, no web fonts, no icon package: the icons are 20 inline `<svg>` paths in

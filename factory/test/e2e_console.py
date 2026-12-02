@@ -394,6 +394,28 @@ def main() -> int:
         check(status == 200 and any(f"· {label}" in help_html for label in known),
               "the needs-a-human list names each row's cause", f"got {status}")
 
+    print("\n== the map ==")
+    status, map_html, _ = get("/map")
+    check(status == 200, "GET /map is 200", str(status))
+    node_links = sorted(set(re.findall(r'href="/map\?node=([a-z-]+)"', map_html)))
+    check(len(node_links) >= 12, "the map draws the machine", f"{len(node_links)} nodes")
+    for node_id in node_links:
+        status, node_html, _ = get(f"/map?node={node_id}")
+        ok = status == 200 and f'data-panel="{node_id}" id="panel-{node_id}">' in node_html
+        check(ok, f"the {node_id} node opens without a script", f"got {status}")
+    counts = {kind: len(re.findall(rf'class="node k-{kind}[^"]*"', map_html))
+              for kind in ("gate", "lane", "control", "proof", "state")}
+    check(all(counts.values()), "every kind of node is drawn", str(counts))
+    status, gates_only, _ = get("/map?kind=gate")
+    check(status == 200 and "Showing gates" in gates_only, "the kind filter says what it did")
+    check(gates_only.count(" is-dim") == sum(counts.values()) - counts["gate"],
+          "the filter dims the others instead of removing them",
+          f'{gates_only.count(" is-dim")} dimmed')
+    status, junk, _ = get("/map?kind=%3Cscript%3E")
+    check(status == 200 and "<script>" not in junk, "an unknown kind is ignored, not echoed")
+    status, _junk, _ = get("/map?node=../../etc/passwd")
+    check(status == 200, "a traversal in ?node= is still a page", str(status))
+
     print("\n== refusals ==")
     check(get("/no-such-screen")[0] == 404, "an unknown screen is 404")
     check(get("/runs/run-does-not-exist")[0] == 404, "an unknown run is 404")
