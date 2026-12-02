@@ -160,6 +160,16 @@ python3 -m factory.runner.runner replay <run-id>
     # Deterministic: same directory in, same bytes out, so a run can be frozen
     # as an eval fixture. `--json` for machines.
 make kpi                 # now includes cost: total, per run, per opened PR
+make eval                # the eval set: frozen cases + hidden checks -> pass@1
+    # a case is one frozen run plus the checks that run never saw (outcome,
+    # required/forbidden stages, fix rounds, token and dollar ceilings, whether
+    # a PR was opened, protected paths, denial bounds, review dispositions).
+    # Every check reads evidence `replay` has already chain-verified, so a
+    # tampered run cannot score. `--candidate DIR` scores *new* evidence for the
+    # same cases and reports token/cost/round deltas - unset cases report
+    # "not run" and fail, never pass by absence. `evals/baseline.json` records
+    # the judgement; any difference is drift (exit 1), because a changed verdict
+    # is a review event. Gates `make ci`. See evals/README.md.
 make board               # the ten-run page: last 10 runs as a table
     # one row per run: outcome, fix rounds, tokens, dollars (estimated share
     # named), integrity verdict, ledger head. Rows come from `replay`, so both

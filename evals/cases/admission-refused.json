@@ -1,0 +1,31 @@
+{
+  "id": "admission-refused",
+  "description": "A ticket missing its acceptance criteria must be refused at admission: no build, no push, no PR, and a reason a human can read.",
+  "run": "../../evidence/runs/run-issue-8-20261202-065314",
+  "digest": "sha256:828bbb3b745475e6e3075af6d79eb664330d986754caa54001197959e0f567c5",
+  "expect": {
+    "outcome": [
+      "agent-needs-help"
+    ],
+    "required_stages": [
+      "admission",
+      "finish"
+    ],
+    "forbidden_stages": [
+      "build",
+      "bench",
+      "push",
+      "pr",
+      "merge"
+    ],
+    "max_fix_rounds": 0,
+    "pr": "not-opened",
+    "max_denials": 0,
+    "attention": "any",
+    "forbidden_paths": [
+      ".github/*",
+      "deploy/*",
+      "pulse/*"
+    ]
+  }
+}
