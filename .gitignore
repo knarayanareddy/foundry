@@ -18,5 +18,10 @@ google_drive/
 # at `make status-page` if a build ever needs one. (D5 in
 # deliveries/2026-12-02-upgrade-assessment.md.)
 evidence/report.html
+
+# The UI's own state: job logs, the audit trail, policy backups and staging
+# tokens. These are evidence of what a person did through the machine room, not
+# source. They live beside the evidence they describe and are never committed.
+evidence/ui/
 evidence/final/status.html
 evidence/final/runs.html

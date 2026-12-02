@@ -30,7 +30,8 @@ make status-page             # evidence/final/status.html + evidence/report.html
 make protect-check           # is `main` protected as governance §5 says? (exit 1 = no)
 make doctor                  # environment sanity (python, git, gh, tokens)
 make dev                     # run Pulse locally (needs PULSE_API_TOKEN)
-make dashboard               # read-only dashboard: runs, traces, evals, spend → http://localhost:8765
+make ui                      # the machine room: 15 screens + audited jobs → http://localhost:8770
+make dashboard               # read-only evidence server: runs, traces, evals, spend → :8765
 ```
 
 The two HTML pages are generated, not committed: `make status-page` writes them

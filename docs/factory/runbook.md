@@ -138,6 +138,17 @@ python3 -m factory.runner.runner sweep --parallel 3 --sweep-budget-tokens 300000
     # stays the stuck-job net (factory-stuck.yml calls that mode).
 python3 -m factory.runner.runner manifest --profile k8s --jobs 3
     # G3a: render 3 parallel k8s tick Jobs (orchestration-level fan-out)
+make ui                  # the machine room (roadmap 8): every screen, audited jobs
+    # `/deck` is the operating view; `/runs` and `/runs/<id>` the traces;
+    # `/gates` `/policy` `/access` the governance; `/models` `/library` `/monitor`
+    # the operation; `/evals` `/review` `/evidence` `/security` the proof;
+    # `/setup` the nine-step readiness checklist; `/jobs` the registry and the
+    # audit of everything a button did. See docs/factory/ui.md.
+    # Writes are two shapes only: a named job from the registry (fixed argv,
+    # parameters validated against on-disk whitelists, every run appended to
+    # evidence/ui/audit.jsonl) and a policy edit that must be staged with a diff
+    # before it can be applied, with a backup written first. No endpoint takes a
+    # command; nothing merges, pushes or deletes.
 make dashboard           # read-only dashboard on :8765 (roadmap 7)
     # `/` is the dashboard: spend (measured, with the estimated share named),
     # throughput, gate pass rate, evidence integrity, eval health — every

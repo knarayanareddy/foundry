@@ -1,0 +1,430 @@
+"""The machine room: screens, jobs, writes, and the refusals.
+
+The UI is a write surface in a repo whose invariant is "nothing mutates
+evidence quietly". So the tests are mostly about what it *cannot* do: unknown
+jobs, unvalidated parameters, cross-origin posts, edits that do not parse,
+paths that escape the root. A UI that only gets tested on the happy path is a
+UI nobody has thought about.
+"""
+import http.client
+import json
+import os
+import shutil
+import tempfile
+import threading
+import unittest
+from html.parser import HTMLParser
+
+from factory.web import app, components, data, jobs, markdown, policyedit
+from factory.web import screens, screens_ops, screens_proof, screens_setup
+
+ROOT = os.path.abspath(".")
+
+
+# ── structure ──────────────────────────────────────────────────────────
+class _Balance(HTMLParser):
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+            "meta", "param", "source", "track", "wbr"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.stack: list[str] = []
+        self.problems: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in self.VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in self.VOID:
+            return
+        if not self.stack:
+            self.problems.append(f"</{tag}> with nothing open")
+            return
+        if self.stack[-1] == tag:
+            self.stack.pop()
+            return
+        if tag in self.stack:
+            while self.stack and self.stack[-1] != tag:
+                self.problems.append(f"<{self.stack.pop()}> never closed before </{tag}>")
+            if self.stack:
+                self.stack.pop()
+        else:
+            self.problems.append(f"stray </{tag}>")
+
+
+def problems_in(html: str) -> list[str]:
+    parser = _Balance()
+    parser.feed(html)
+    return parser.problems + [f"<{tag}> never closed" for tag in parser.stack]
+
+
+SCREENS = {
+    "deck": screens.deck,
+    "runs": screens.runs,
+    "tickets": screens.tickets,
+    "gates": screens.gates,
+    "policy": screens.policy,
+    "access": screens_ops.access,
+    "models": screens_ops.models,
+    "library": screens_ops.library,
+    "monitor": screens_ops.monitor,
+    "evals": screens_proof.evals,
+    "review": screens_proof.review,
+    "evidence": screens_proof.evidence,
+    "security": screens_proof.security,
+    "setup": screens_setup.setup,
+    "jobs": screens_setup.jobs_page,
+}
+
+
+class StructureTests(unittest.TestCase):
+    def test_every_screen_is_balanced_html(self) -> None:
+        for name, builder in SCREENS.items():
+            with self.subTest(screen=name):
+                self.assertEqual(problems_in(builder(ROOT)), [])
+
+    def test_every_screen_renders_something_real(self) -> None:
+        for name, builder in SCREENS.items():
+            with self.subTest(screen=name):
+                self.assertGreater(len(builder(ROOT)), 900, name)
+
+    def test_no_screen_double_escapes_a_component(self) -> None:
+        for name, builder in SCREENS.items():
+            with self.subTest(screen=name):
+                html = builder(ROOT)
+                for marker in ("&lt;span", "&lt;a href", "&lt;button"):
+                    self.assertNotIn(marker, html, f"{name} double-escapes {marker}")
+
+    def test_the_shell_carries_nav_and_the_ticker(self) -> None:
+        page = components.page("deck", "x", pips="", build="b")
+        self.assertIn('aria-current="page"', page)
+        self.assertIn('id="ticker-lane"', page)
+        self.assertIn('href="/assets/app.css"', page)
+        self.assertEqual(problems_in(page), [])
+
+    def test_a_run_page_renders_trace_and_artifacts(self) -> None:
+        run_id = data.runs(ROOT)["runs"][0]["run_id"]
+        html = screens.run_detail(ROOT, run_id)
+        self.assertIn("Decision trace", html)
+        self.assertIn("journal.jsonl" if False else "ledger.jsonl", html)
+        self.assertEqual(problems_in(html), [])
+
+    def test_an_unknown_run_is_none(self) -> None:
+        self.assertIsNone(screens.run_detail(ROOT, "no-such-run"))
+        self.assertIsNone(screens.run_detail(ROOT, "../../etc/passwd"))
+
+    def test_library_document_renders(self) -> None:
+        slug = data.library(ROOT)["rules"][0]["slug"]
+        html = screens_ops.library(ROOT, slug)
+        self.assertIn("<h1>", html)
+        self.assertIsNone(screens_ops.library(ROOT, "nope"))
+
+
+class EscapingTests(unittest.TestCase):
+    def test_a_value_with_html_is_escaped(self) -> None:
+        html = components.cell("<script>alert(1)</script>")
+        self.assertNotIn("<script>", html)
+
+    def test_a_component_cell_is_raw_by_choice(self) -> None:
+        self.assertIn("<span", components.raw(components.tag("ok", "ok")))
+
+    def test_markdown_escapes_before_formatting(self) -> None:
+        out = markdown.render("# t\n\n<script>alert(1)</script> and **bold**")
+        self.assertNotIn("<script>", out)
+        self.assertIn("<strong>bold</strong>", out)
+
+    def test_markdown_refuses_javascript_links(self) -> None:
+        out = markdown.render("[click](javascript:alert(1))")
+        self.assertNotIn("javascript:", out)
+        self.assertIn("click", out)
+
+    def test_markdown_renders_code_fences_verbatim(self) -> None:
+        out = markdown.render("```\n<a href='x'>\n```")
+        self.assertIn("&lt;a href", out)
+
+
+# ── jobs ───────────────────────────────────────────────────────────────
+class JobTests(unittest.TestCase):
+    def test_the_registry_has_no_free_form_entry(self) -> None:
+        for spec in jobs.SPECS:
+            self.assertIsInstance(spec.argv, tuple)
+            for part in spec.argv:
+                self.assertNotIn(part, ("sh", "-c", "bash -c", "eval"))
+
+    def test_unknown_job_is_refused(self) -> None:
+        with self.assertRaises(KeyError):
+            jobs.resolve("rm -rf /")
+        with self.assertRaises(KeyError):
+            jobs.resolve("")
+
+    def test_a_parameterised_job_needs_a_whitelist(self) -> None:
+        with self.assertRaises(ValueError):
+            jobs.resolve("preflight", {"profile": "ci"})
+        with self.assertRaises(ValueError):
+            jobs.resolve("preflight", {"profile": "evil; rm -rf /"}, {"profile": {"ci"}})
+
+    def test_unexpected_parameters_are_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            jobs.resolve("evals", {"extra": "x"})
+
+    def test_a_valid_parameter_is_appended(self) -> None:
+        _spec, argv = jobs.resolve("preflight", {"profile": "ci"}, {"profile": {"ci"}})
+        self.assertEqual(argv[-1], "ci")
+
+    def test_a_job_runs_and_is_audited(self) -> None:
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        job = jobs.start("board", root, wait=True)
+        self.assertIn(job.status, ("ok", "failed"))
+        audit = jobs.read_audit(root)
+        self.assertEqual([a["event"] for a in audit][:1], ["job.finish"])
+        self.assertTrue(any(a["event"] == "job.start" for a in audit))
+        self.assertTrue(jobs.get(root, job.id)["log_text"].startswith("$ "))
+
+    def test_an_unknown_job_id_is_none(self) -> None:
+        self.assertIsNone(jobs.get(ROOT, "not-a-job"))
+
+    def test_mutating_jobs_are_labelled(self) -> None:
+        labelled = {s.name for s in jobs.SPECS if s.mutating}
+        self.assertIn("simulate", labelled)
+        self.assertNotIn("evals", labelled)
+
+
+# ── policy writes ──────────────────────────────────────────────────────
+PRISTINE = json.dumps({"description": "test", "policies": [
+    {"id": "a", "effect": "allow", "when": {}}]}, indent=2) + "\n"
+
+
+class PolicyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        os.makedirs(os.path.join(self.root, "factory", "policy"))
+        self.path = os.path.join(self.root, "factory", "policy", "paths.json")
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(PRISTINE)
+
+    def test_invalid_json_never_reaches_the_disk(self) -> None:
+        before = open(self.path, encoding="utf-8").read()
+        with self.assertRaises(policyedit.PolicyError):
+            policyedit.stage(self.root, "paths.json", '{"policies": [}')
+        self.assertEqual(open(self.path, encoding="utf-8").read(), before)
+
+    def test_a_missing_required_key_is_refused(self) -> None:
+        with self.assertRaises(policyedit.PolicyError):
+            policyedit.stage(self.root, "paths.json", '{"description": "x"}')
+
+    def test_a_bad_effect_is_refused(self) -> None:
+        with self.assertRaises(policyedit.PolicyError):
+            policyedit.stage(self.root, "paths.json",
+                             json.dumps({"policies": [{"id": "a", "effect": "maybe"}]}))
+
+    def test_escalate_is_a_known_effect(self) -> None:
+        """The engine has three effects; a validator that knows two would refuse
+        the repository's own admission policy."""
+        policyedit.stage(self.root, "paths.json",
+                         json.dumps({"policies": [{"id": "a", "effect": "escalate",
+                                                   "obligations": ["human-approval"]}]}))
+
+    def test_an_unknown_file_is_refused(self) -> None:
+        with self.assertRaises(policyedit.PolicyError):
+            policyedit.stage(self.root, "secrets.json", PRISTINE)
+        with self.assertRaises(policyedit.PolicyError):
+            policyedit.stage(self.root, "../../etc/passwd", PRISTINE)
+
+    def test_stage_writes_nothing_but_a_token(self) -> None:
+        before = open(self.path, encoding="utf-8").read()
+        staged = policyedit.stage(self.root, "paths.json",
+                                  PRISTINE.replace('"a"', '"b"'))
+        self.assertEqual(open(self.path, encoding="utf-8").read(), before)
+        self.assertIn("-      \"id\": \"a\"", staged["diff"])
+        self.assertTrue(staged["token"])
+
+    def test_apply_writes_backup_and_audit(self) -> None:
+        staged = policyedit.stage(self.root, "paths.json", PRISTINE.replace('"a"', '"b"'))
+        result = policyedit.apply(self.root, staged["token"])
+        self.assertIn('"b"', open(self.path, encoding="utf-8").read())
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "evidence", "ui",
+                                                    "backups", result["backup"])))
+        events = [e["event"] for e in policyedit.audit(self.root)]
+        self.assertIn("policy.apply", events)
+        # a token is single-use
+        with self.assertRaises(policyedit.PolicyError):
+            policyedit.apply(self.root, staged["token"])
+
+    def test_apply_refuses_when_the_file_moved_underneath(self) -> None:
+        staged = policyedit.stage(self.root, "paths.json", PRISTINE.replace('"a"', '"b"'))
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(PRISTINE.replace('"a"', '"c"'))
+        with self.assertRaises(policyedit.PolicyError):
+            policyedit.apply(self.root, staged["token"])
+
+    def test_revert_restores_the_backup(self) -> None:
+        staged = policyedit.stage(self.root, "paths.json", PRISTINE.replace('"a"', '"b"'))
+        result = policyedit.apply(self.root, staged["token"])
+        policyedit.revert(self.root, result["backup"])
+        self.assertEqual(open(self.path, encoding="utf-8").read(), PRISTINE)
+
+    def test_revert_refuses_a_path(self) -> None:
+        with self.assertRaises(policyedit.PolicyError):
+            policyedit.revert(self.root, "../audit.jsonl")
+
+
+# ── the server ─────────────────────────────────────────────────────────
+class ServerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(cls.root, "evidence", "runs"))
+        shutil.copytree(os.path.join(ROOT, "evidence", "runs"),
+                        os.path.join(cls.root, "evidence", "runs"), dirs_exist_ok=True)
+        for name in ("policy", "rules", "playbooks", "gates", "models", "authz"):
+            shutil.copytree(os.path.join(ROOT, "factory", name),
+                            os.path.join(cls.root, "factory", name), dirs_exist_ok=True)
+        cls.server = app.FoundryServer("127.0.0.1", 0, cls.root, quiet=True)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+        shutil.rmtree(cls.root, True)
+
+    def call(self, path, method="GET", payload=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        body = json.dumps(payload) if payload is not None else None
+        hdrs = dict(headers or {})
+        if payload is not None:
+            hdrs.setdefault("Content-Type", "application/json")
+        try:
+            conn.request(method, path, body=body, headers=hdrs)
+            resp = conn.getresponse()
+            return resp.status, resp.getheader("Content-Type") or "", resp.read().decode("utf-8", "replace")
+        finally:
+            conn.close()
+
+    def test_every_screen_is_served(self) -> None:
+        for path in ("/", "/deck", "/runs", "/tickets", "/gates", "/policy", "/access",
+                     "/models", "/library", "/monitor", "/evals", "/review", "/evidence",
+                     "/security", "/setup", "/jobs"):
+            with self.subTest(path=path):
+                code, ctype, _ = self.call(path)
+                self.assertEqual(code, 200)
+                self.assertIn("text/html", ctype)
+
+    def test_run_page_and_404(self) -> None:
+        run_id = json.loads(self.call("/api/board.json")[2])["runs"][0]["run_id"]
+        self.assertEqual(self.call(f"/runs/{run_id}")[0], 200)
+        self.assertEqual(self.call("/runs/does-not-exist")[0], 404)
+        self.assertEqual(self.call("/no-such-screen")[0], 404)
+
+    def test_assets_are_served_with_the_right_type(self) -> None:
+        code, ctype, body = self.call("/assets/app.css")
+        self.assertEqual(code, 200)
+        self.assertIn("text/css", ctype)
+        self.assertIn("--amber", body)
+        code, ctype, _ = self.call("/assets/app.js")
+        self.assertIn("javascript", ctype)
+
+    def test_json_endpoints(self) -> None:
+        payload = json.loads(self.call("/api/board.json")[2])
+        self.assertIn("runs", payload)
+        jobs_payload = json.loads(self.call("/api/jobs")[2])
+        self.assertIn("specs", jobs_payload)
+        self.assertEqual(self.call("/api/jobs/nope")[0], 404)
+        self.assertEqual(self.call("/api/nope")[0], 404)
+
+    def test_health_is_honest(self) -> None:
+        payload = json.loads(self.call("/healthz")[2])
+        self.assertTrue(payload["ok"])
+        self.assertGreater(payload["runs"], 0)
+
+    def test_a_post_without_the_guard_header_is_refused(self) -> None:
+        code, _, body = self.call("/api/jobs", "POST", {"name": "evals"})
+        self.assertEqual(code, 403)
+        self.assertIn("X-Foundry-Ui", body)
+
+    def test_a_cross_origin_post_is_refused(self) -> None:
+        code, _, _ = self.call("/api/jobs", "POST", {"name": "evals"},
+                               {"X-Foundry-Ui": "1", "Origin": "http://evil.example"})
+        self.assertEqual(code, 403)
+
+    def test_an_unknown_job_is_404_and_nothing_starts(self) -> None:
+        code, _, _ = self.call("/api/jobs", "POST", {"name": "shell"},
+                               {"X-Foundry-Ui": "1"})
+        self.assertEqual(code, 404)
+
+    def test_a_job_starts_and_can_be_polled(self) -> None:
+        code, _, body = self.call("/api/jobs", "POST", {"name": "board"},
+                                  {"X-Foundry-Ui": "1"})
+        self.assertEqual(code, 202)
+        job_id = json.loads(body)["id"]
+        code, _, body = self.call(f"/api/jobs/{job_id}")
+        self.assertEqual(code, 200)
+        self.assertIn("log_text", json.loads(body))
+
+    def test_a_preflight_without_a_parameter_is_refused(self) -> None:
+        code, _, _ = self.call("/api/jobs", "POST", {"name": "preflight"},
+                               {"X-Foundry-Ui": "1"})
+        self.assertEqual(code, 400)
+
+    def test_review_runs_in_process_and_returns_a_verdict(self) -> None:
+        diff = ("diff --git a/pulse/x.py b/pulse/x.py\n--- a/pulse/x.py\n"
+                "+++ b/pulse/x.py\n@@ -0,0 +1 @@\n+x = 1\n")
+        code, ctype, body = self.call("/api/review", "POST", {"diff": diff},
+                                      {"X-Foundry-Ui": "1"})
+        self.assertEqual(code, 200)
+        self.assertIn("text/plain", ctype)
+        self.assertIn("changes-requested", body)
+        code, _, body = self.call("/api/review", "POST", {"diff": diff, "json": True},
+                                  {"X-Foundry-Ui": "1"})
+        self.assertEqual(json.loads(body)["verdict"], "changes-requested")
+
+    def test_policy_stage_then_apply_over_http(self) -> None:
+        current = json.loads(self.call("/api/board.json")[2])  # keep-alive sanity
+        self.assertIn("runs", current)
+        text = policyedit.read(self.root, "paths.json")
+        proposed = text.replace('"effect": "deny"', '"effect": "deny"')  # valid, unchanged
+        code, _, body = self.call("/api/policy/stage",
+                                  "POST", {"file": "paths.json", "text": proposed},
+                                  {"X-Foundry-Ui": "1"})
+        self.assertEqual(code, 200)
+        token = json.loads(body)["token"]
+        code, _, body = self.call("/api/policy/apply", "POST", {"token": token},
+                                  {"X-Foundry-Ui": "1"})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["file"], "paths.json")
+
+    def test_invalid_policy_is_a_400(self) -> None:
+        code, _, _ = self.call("/api/policy/stage", "POST",
+                               {"file": "paths.json", "text": "{"},
+                               {"X-Foundry-Ui": "1"})
+        self.assertEqual(code, 400)
+
+    def test_writes_other_than_post_are_405(self) -> None:
+        for method in ("PUT", "DELETE", "PATCH"):
+            self.assertEqual(self.call("/", method, {"x": 1})[0], 405, method)
+
+    def test_traversal_is_404_and_never_a_file(self) -> None:
+        code, _, body = self.call("/evidence/../.git/config")
+        self.assertEqual(code, 404)
+        self.assertNotIn("[core]", body)
+
+    def test_a_non_json_body_is_a_400(self) -> None:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            conn.request("POST", "/api/jobs", body="name=evals",
+                         headers={"X-Foundry-Ui": "1", "Content-Type": "text/plain"})
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 400)
+            resp.read()
+        finally:
+            conn.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
