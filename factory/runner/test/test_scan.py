@@ -139,13 +139,47 @@ class ScannerUnitTests(unittest.TestCase):
         with self.assertRaises(ScanError):
             scan_diff(CLEAN_DIFF, allowlist_path=bad)
 
+    @property
+    def shipped(self) -> str:
+        return os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..",
+                                             "scan-allowlist.json"))
+
     def test_shipped_allowlist_is_valid_and_covers_fixtures(self) -> None:
-        shipped = os.path.join(os.path.dirname(__file__), "..", "..",
-                               "scan-allowlist.json")
-        report = scan_diff(SECRET_DIFF, allowlist_path=os.path.normpath(shipped))
+        report = scan_diff(SECRET_DIFF, allowlist_path=self.shipped)
         # the shipped allowlist targets test-fixture tokens; ghp_abc... is not
         # one of them, so it must still deny (the allowlist is narrow by design)
         self.assertEqual(len(report.high), 1)
+
+    def test_shipped_allowlist_never_waives_a_real_shaped_token(self) -> None:
+        """The waiver names fakes; a real shape that merely starts like one denies.
+
+        The shipped file once carried an unscoped `ghp_x` entry meant for the
+        short literal `"ghp_x"` in the credential tests. A real 40-character
+        token whose random suffix begins with x matched it and was silently
+        waived — roughly one run in sixty, which is how the G4d fixture test
+        (random fake token per run) failed intermittently in CI.
+        """
+        token = "ghp_x" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        for path in ("pulse/digest.py", "factory/runner/test/test_runner.py"):
+            report = scan_diff(self._diff_for(path).replace(
+                "ghp_abcdefghijklmnopqrstuvwxyz0123456789", token),
+                allowlist_path=self.shipped)
+            self.assertEqual(len(report.high), 1, path)
+            self.assertEqual(verdict(report)[0], "deny", path)
+
+    def test_shipped_allowlist_waives_the_fixtures_it_names(self) -> None:
+        """Scope must not break the cases the entries exist for."""
+        report = scan_diff(self._diff_for("factory/runner/test/test_runner.py"),
+                           allowlist_path=self.shipped)
+        self.assertEqual(report.high, [])   # the gate's own masking tests
+
+    def test_every_shipped_entry_names_the_files_it_waives(self) -> None:
+        with open(self.shipped, encoding="utf-8") as fh:
+            entries = json.load(fh)["entries"]
+        self.assertTrue(entries)
+        for entry in entries:
+            self.assertTrue(entry.get("paths"), f"unscoped waiver: {entry}")
+            self.assertTrue(entry.get("reason"), entry)
 
     def test_findings_carry_the_file_they_came_from(self) -> None:
         """`line 42` with no path is unactionable in a multi-file diff."""
