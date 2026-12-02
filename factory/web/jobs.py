@@ -1,6 +1,6 @@
 """Allowlisted jobs — the only way the UI is allowed to change anything.
 
-A button in the machine room is not a shell. It is a *name* in this registry,
+A button in the console is not a shell. It is a *name* in this registry,
 with a fixed argv, a timeout and a reason. Parameters exist only where they are
 validated against a whitelist that is read from disk (profile names, run ids,
 case ids) — never interpolated from the request.

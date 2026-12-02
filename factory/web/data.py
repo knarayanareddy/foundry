@@ -1,4 +1,4 @@
-"""Read-only data probes for the machine room.
+"""Read-only data probes for the console.
 
 Every screen is fed from disk — evidence, policy files, the library — by the
 same readers the CLIs use. Nothing here caches, invents or estimates silently:

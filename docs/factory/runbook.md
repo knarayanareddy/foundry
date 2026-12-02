@@ -138,7 +138,7 @@ python3 -m factory.runner.runner sweep --parallel 3 --sweep-budget-tokens 300000
     # stays the stuck-job net (factory-stuck.yml calls that mode).
 python3 -m factory.runner.runner manifest --profile k8s --jobs 3
     # G3a: render 3 parallel k8s tick Jobs (orchestration-level fan-out)
-make ui                  # the machine room (roadmap 8): every screen, audited jobs
+make ui                  # the console (roadmap 8): every screen, audited jobs
     # `/deck` is the operating view; `/runs` and `/runs/<id>` the traces;
     # `/gates` `/policy` `/access` the governance; `/models` `/library` `/monitor`
     # the operation; `/evals` `/review` `/evidence` `/security` the proof;
