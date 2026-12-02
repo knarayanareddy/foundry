@@ -1,7 +1,7 @@
 # Foundry — one command per stage of the loop
 PY ?= python3
 
-.PHONY: help dev test lint ci simulate doctor seed digest digest-stale kpi monitor status-page verify-ledger policy-equivalence shadow-audit g4-verify board protect protect-check clean
+.PHONY: help dev test lint ci simulate doctor seed digest digest-stale kpi monitor status-page verify-ledger policy-equivalence shadow-audit g4-verify board eval protect protect-check clean
 
 help:
 	@echo "make dev          run Pulse locally"
@@ -14,6 +14,7 @@ help:
 	@echo "make monitor      synthetic Pulse checks -> evidence/monitoring/"
 	@echo "make kpi          KPI table from evidence/runs/"
 	@echo "make board        last 10 runs -> evidence/final/runs.html (exit 1 if a chain is broken)"
+	@echo "make eval         score the frozen eval cases + compare the baseline (exit 1 on fail/drift)"
 	@echo "make digest-stale idempotent digest (regenerates only when stale)"
 	@echo "make verify-ledger RUN=<run-id>  verify a run's audit ledger chain"
 	@echo "make status-page  KPI page -> evidence/final/ + evidence report -> evidence/report.html"
@@ -46,7 +47,7 @@ lint:
 	@bash scripts/check-workflows.sh --strict
 	@bash scripts/check-links.sh
 
-ci: lint test
+ci: lint test eval
 	@echo "CI: all green"
 
 simulate:
@@ -73,6 +74,14 @@ kpi:
 board:
 	-$(PY) -m factory.board --runs 10 --html --out evidence/final/runs.html
 	$(PY) -m factory.board --runs 10
+
+# The eval set: every case is a frozen run plus checks it never saw. This is a
+# regression gate for the harness, not a model benchmark - a change that breaks
+# a contract, costs more than its ceiling or touches a governance file turns
+# this red with the observed number named. Drift from the recorded baseline is
+# also a failure: a changed judgement is a review event, not a green.
+eval:
+	$(PY) -m factory.evals
 
 digest-stale:
 	$(PY) -m pulse.jobs digest --if-stale
