@@ -161,11 +161,14 @@ The reported problem was that sub-tabs were indistinguishable: you could not
 tell which one you were in. The cause was a real bug, and the fix is structural
 as well as cosmetic.
 
-**The bug.** `tabs()` and `segmented()` emit `aria-current="true"` (correct:
+**The bug (two of them).** `tabs()` and `segmented()` emit `aria-current="true"` (correct:
 `aria-current="page"` belongs to the rail). The stylesheet still selected
 `[aria-current="page"]`, so the active tab and the active facet had **no
 styling at all** in either theme. Every tab row looked like four or five equal
-grey words.
+grey words. And the default view of a tabbed screen passed an empty active key,
+so `/runs` arrived with four tabs and none marked; the active key is now
+normalised, and a test asserts that every tabbed screen marks exactly one tab on
+its default URL.
 
 **The fix, and the rule that keeps it fixed:**
 
@@ -352,7 +355,7 @@ afterwards, and then proves the refusals still refuse: 403 without the guard
 header, 403 cross-origin, 404 for an unknown screen, run, policy file or job,
 405 for PUT/DELETE/PATCH, 400 for an unlisted job parameter, 404 for traversal
 under `/evidence/` and in `?file=`. It also asserts that screens and the API
-agree on how many runs exist. Current score: **1323 checks, 0 failures.**
+agree on how many runs exist. Current score: **1383 checks, 0 failures.**
 
 What it found, and what changed because of it:
 
