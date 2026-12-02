@@ -55,20 +55,6 @@ class FoundryApp:
     def build_stamp(self) -> str:
         return fmt.build_stamp(self.root)
 
-    def ticker(self) -> str:
-        try:
-            events = data.recent_events(self.root, 8)
-        except Exception:  # noqa: BLE001 - a missing ledger must not blank the shell
-            return ""
-        parts = []
-        for e in events:
-            stamp = (e.get("ts") or "")[11:19]
-            parts.append(f'<span><b>{esc(stamp)}</b> {esc(e.get("kind", ""))} '
-                         f'{esc(e.get("run_id", ""))[-18:]} <span class="dim">'
-                         f'{esc(e.get("outcome", ""))}</span></span>')
-        return "".join(parts)
-
-
 class Handler(BaseHTTPRequestHandler):
     server_version = "foundry-ui/1.0"
     protocol_version = "HTTP/1.1"
@@ -165,40 +151,25 @@ class Handler(BaseHTTPRequestHandler):
             slug = "deck"
         if slug.startswith("runs/"):
             run_id = path.strip("/")[len("runs/"):]
-            html = screens.run_detail(root, run_id)
+            html = screens.run_detail(root, run_id, query.get("tab", "trace"))
             if html is None:
-                self._html(404, components.page("runs", self._not_found_html(
-                    f"no run named {run_id!r}", "/runs", "runs"),
-                    pips=self.server.app.pips(), build=self.server.app.build_stamp(),
-                                            ticker=self.server.app.ticker()), head_only)
+                self._404("runs", f"no run named {run_id!r}", "/runs", "runs", head_only)
                 return
-            self._html(200, components.page("runs", html, pips=self.server.app.pips(),
-                                            build=self.server.app.build_stamp(),
-                                            ticker=self.server.app.ticker()), head_only)
+            self._page("runs", html, head_only)
             return
         if slug.startswith("library/"):
             item = screens_ops.library(root, slug[len("library/"):])
             if item is None:
-                self._html(404, components.page("library", self._not_found_html(
-                    "no such document", "/library", "library"),
-                    pips=self.server.app.pips(), build=self.server.app.build_stamp(),
-                                            ticker=self.server.app.ticker()), head_only)
+                self._404("library", "no such document", "/library", "library", head_only)
                 return
-            self._html(200, components.page("library", item, pips=self.server.app.pips(),
-                                            build=self.server.app.build_stamp(),
-                                            ticker=self.server.app.ticker()), head_only)
+            self._page("library", item, head_only)
             return
         if slug.startswith("jobs/"):
             page = screens_setup.jobs_page(root, slug[len("jobs/"):])
             if page is None:
-                self._html(404, components.page("jobs", self._not_found_html(
-                    "no such job", "/jobs", "jobs"),
-                    pips=self.server.app.pips(), build=self.server.app.build_stamp(),
-                                            ticker=self.server.app.ticker()), head_only)
+                self._404("jobs", "no such job", "/jobs", "jobs", head_only)
                 return
-            self._html(200, components.page("jobs", page, pips=self.server.app.pips(),
-                                            build=self.server.app.build_stamp(),
-                                            ticker=self.server.app.ticker()), head_only)
+            self._page("jobs", page, head_only)
             return
 
         simple = {
@@ -214,34 +185,47 @@ class Handler(BaseHTTPRequestHandler):
             "security": (screens_proof.security, "", None),
             "setup": (screens_setup.setup, "", None),
         }
-        special = {"runs": query.get("q", ""), "policy": query.get("file", "")}
-        if slug in special:
-            builder = {"runs": screens.runs, "policy": screens.policy}[slug]
-            content = builder(root, special[slug])
+        tab = query.get("tab", "")
+        if slug == "runs":
+            content = screens.runs(root, query.get("q", ""), tab)
+        elif slug == "policy":
+            content = screens.policy(root, query.get("file", ""))
+        elif slug == "library":
+            content = screens_ops.library(root, "", tab)
+        elif slug in ("evidence", "security"):
+            content = {"evidence": screens_proof.evidence,
+                       "security": screens_proof.security}[slug](root, tab)
         elif slug in simple:
             content = simple[slug][0](root)
-        elif slug == "library":
-            content = screens_ops.library(root)
         elif slug == "jobs":
             content = screens_setup.jobs_page(root)
         else:
             content = None
         if content is not None:
-            page = components.page(slug, content, pips=self.server.app.pips(),
-                                   build=self.server.app.build_stamp(),
-                                            ticker=self.server.app.ticker())
-            self._html(200, page, head_only)
+            self._page(slug, content, head_only)
             return
 
-        self._html(404, components.page("deck", self._not_found_html(
-            "no such screen", "/", "deck"), pips=self.server.app.pips(),
-            build=self.server.app.build_stamp(),
-                                            ticker=self.server.app.ticker()), head_only)
+        self._404("deck", "no such screen", "/", "overview", head_only)
+
+    def _page(self, slug: str, content: str, head_only: bool = False) -> None:
+        """Wrap one screen body in the shell and send it."""
+        html = components.page(slug, content, pips=self.server.app.pips(),
+                               build=self.server.app.build_stamp())
+        self._html(200, html, head_only)
+
+    def _404(self, slug: str, what: str, href: str, label: str,
+             head_only: bool = False) -> None:
+        body = components.head("Not found", what,
+                               action=components.a(href, f"← {label}"),
+                               crumb="404")
+        html = components.page(slug, body, pips=self.server.app.pips(),
+                               build=self.server.app.build_stamp())
+        self._html(404, html, head_only)
 
     @staticmethod
     def _not_found_html(what: str, href: str, label: str) -> str:
-        return (components.head("404", "Not found", components.esc(what),
-                                action=components.a(href, f"← {label}")))
+        return components.head("Not found", what,
+                               action=components.a(href, f"← {label}"), crumb="404")
 
     def _api(self, path: str, query: dict, head_only: bool) -> None:
         root = self.server.root

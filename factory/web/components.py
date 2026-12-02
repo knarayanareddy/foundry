@@ -1,110 +1,163 @@
-"""The machine-room component grammar.
+"""The console grammar: one shell, one page header, one tab row, six primitives.
 
-Small, boring HTML helpers so every screen is built from the same six parts:
-a panel with a numbered header, a metric strip, a table, a trace, a bar row and
-a code pane. Consistency is the design: one place to change the shell, one set
-of spacing decisions, one escaping rule.
+Patterns are taken from what Salesforce Lightning, Databricks, Datadog, Kong
+Konnect and PagerDuty actually ship (see docs/factory/ui.md § Research):
 
-Nothing here talks to the filesystem or the network. Pure string in, pure
-string out, which is also what makes the screens testable.
+- a persistent dark rail with the product mark, a command/search pill, grouped
+  nav, and exactly one filled pill for the current location;
+- a page header band carrying breadcrumb, title, description, primary actions
+  and a **tab row** with an underline indicator;
+- a toolbar strip for filters under the tabs;
+- cards on a pale canvas, dense tables, inline status chips.
+
+Nothing here reads state. Pure strings in, pure strings out.
 """
 from __future__ import annotations
 
 import html
 
-#: The rail. Order is deliberate: what is happening now, then what governs it,
-#: then how it is proven, then how it is set up.
+# ── icons ──────────────────────────────────────────────────────────────
+# 16px stroke icons, drawn here so the app ships no icon dependency.
+_PATHS = {
+    "deck": "M3 12h4l2 5 4-10 2 5h2",
+    "runs": "M4 6h16M4 12h16M4 18h10",
+    "tickets": "M8 4h8a2 2 0 0 1 2 2v14l-4-3-4 3V6a2 2 0 0 1 2-2z",
+    "gate": "M12 3l7 3v6c0 4-3 7-7 8-4-1-7-4-7-8V6l7-3z",
+    "policy": "M6 3h9l4 4v14H6zM15 3v4h4",
+    "access": "M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z M9 12l2 2 4-4",
+    "models": "M4 7h16M4 12h16M4 17h10M18 15l2 2-2 2",
+    "library": "M4 5h7v14H4zM13 5h7v14h-7",
+    "monitor": "M3 12l3-3 3 6 3-9 3 6 3-3",
+    "evals": "M5 4h14v16H5zM8 9l2 2 3-3M8 15h8",
+    "review": "M4 4h11l5 5v11H4zM9 13l2 2 4-4",
+    "evidence": "M12 3l8 4-8 4-8-4 8-4zM4 12l8 4 8-4M4 17l8 4 8-4",
+    "security": "M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z M12 9v4M12 16h.01",
+    "setup": "M10.5 3h3l.4 2.4 2 1.2 2.2-1 1.5 2.6-1.7 1.7v2.2l1.7 1.7-1.5 2.6-2.2-1-2 1.2L13.5 21h-3l-.4-2.4-2-1.2-2.2 1L4.4 15.8 6.1 14.1v-2.2L4.4 10.2l1.5-2.6 2.2 1 2-1.2z",
+    "jobs": "M4 5h16v14H4zM8 9l2 3-2 3M13 15h4",
+    "search": "M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM20 20l-4-4",
+    "sun": "M12 4v2M12 18v2M4 12H2M22 12h-2M6 6l1.5 1.5M16.5 16.5L18 18M18 6l-1.5 1.5M7.5 16.5L6 18M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
+    "moon": "M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z",
+    "density": "M4 7h16M4 12h16M4 17h16",
+    "logout": "M9 4H5v16h4M15 8l4 4-4 4M9 12h10",
+}
+
+#: The rail. Order follows the five products' convention: what is happening,
+#: what governs it, what operates it, what proves it, then setup.
 NAV: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
-    ("observe", (
-        ("deck", "Deck", "01"),
-        ("runs", "Runs", "02"),
-        ("tickets", "Tickets", "03"),
+    ("Observe", (
+        ("deck", "Overview", "deck"),
+        ("runs", "Runs", "runs"),
+        ("tickets", "Tickets", "tickets"),
     )),
-    ("govern", (
-        ("gates", "Quality gate", "04"),
-        ("policy", "Policy", "05"),
-        ("access", "Access", "06"),
+    ("Govern", (
+        ("gates", "Quality gate", "gate"),
+        ("policy", "Policy", "policy"),
+        ("access", "Access", "access"),
     )),
-    ("operate", (
-        ("models", "Models & cost", "07"),
-        ("library", "Rules & playbooks", "08"),
-        ("monitor", "Monitoring", "09"),
+    ("Operate", (
+        ("models", "Models & cost", "models"),
+        ("library", "Rules & playbooks", "library"),
+        ("monitor", "Monitoring", "monitor"),
     )),
-    ("prove", (
-        ("evals", "Evals", "10"),
-        ("review", "Review", "11"),
-        ("evidence", "Evidence", "12"),
-        ("security", "Security", "13"),
+    ("Prove", (
+        ("evals", "Evals", "evals"),
+        ("review", "Review", "review"),
+        ("evidence", "Evidence", "evidence"),
+        ("security", "Security", "security"),
     )),
-    ("setup", (
-        ("setup", "Setup", "14"),
-        ("jobs", "Job log", "15"),
+    ("Configure", (
+        ("setup", "Setup", "setup"),
+        ("jobs", "Job log", "jobs"),
     )),
 )
 
-_TITLES = {slug: f"{idx} · {label}" for _, group in NAV for slug, label, idx in group}
+_TITLES = {slug: label for _, group in NAV for slug, label, _icon in group}
+
+#: Where each screen sits in the rail's taxonomy, so a page's breadcrumb agrees
+#: with the nav item that is lit up. Detail pages pass their own trail.
+_CRUMBS = {label: f"{group} / {label.replace('&', '&amp;')}"
+           for group, items in NAV for _slug, label, _icon in items}
+_CRUMBS["Deck"] = "Observe / Overview"
 
 
 def esc(value: object) -> str:
     return html.escape("" if value is None else str(value))
 
 
-def idx_of(slug: str) -> str:
-    for _, group in NAV:
-        for name, _label, idx in group:
-            if name == slug:
-                return idx
-    return "00"
+def icon(name: str, size: int = 16) -> str:
+    path = _PATHS.get(name, _PATHS["runs"])
+    return (f'<svg viewBox="0 0 24 24" width="{size}" height="{size}" fill="none" '
+            f'stroke="currentColor" stroke-width="1.7" stroke-linecap="round" '
+            f'stroke-linejoin="round" aria-hidden="true"><path d="{path}"/></svg>')
 
 
 def label_of(slug: str) -> str:
-    for _, group in NAV:
-        for name, label, _idx in group:
-            if name == slug:
-                return label
-    return slug
+    return _TITLES.get(slug, slug.title())
 
 
-def nav(screen: str) -> str:
+def nav(screen: str, counts: dict[str, str] | None = None) -> str:
+    counts = counts or {}
     out = []
     for group, items in NAV:
-        out.append(f'<div class="group">{esc(group)}</div>')
-        for slug, label, idx in items:
+        out.append(f'<div class="grp">{esc(group)}</div>')
+        for slug, label, icon_name in items:
             current = ' aria-current="page"' if slug == screen else ""
-            out.append(f'<a href="/{slug}"{current}><i>{idx}</i>{esc(label)}</a>')
+            badge = counts.get(slug, "")
+            badge_html = f'<span class="count">{esc(badge)}</span>' if badge else ""
+            out.append(f'<a href="/{slug}"{current}>{icon(icon_name)}'
+                       f"<span>{esc(label)}</span>{badge_html}</a>")
     return "".join(out)
 
 
-def page(screen: str, content: str, *, pips: str = "", build: str = "",
-         ticker: str = "") -> str:
-    """The shell: rail, top bar, screen content, ledger ticker."""
-    crumb = (f'<span class="crumb">factory / <b>{esc(label_of(screen))}</b></span>')
+def tabs(items: list[tuple[str, str, str]], active: str) -> str:
+    """Page-level tabs: (label, href, key) — underline indicator, optional count
+    already embedded in the label by the caller."""
+    out = []
+    for label, href, key in items:
+        current = ' aria-current="page"' if key == active else ""
+        out.append(f'<a href="{esc(href)}"{current}>{label}</a>')
+    return f'<nav class="tabs" aria-label="Page sections">{"".join(out)}</nav>'
+
+
+def page(screen: str, content: str, *, pips: str = "", build: str = "") -> str:
+    """The shell. `content` starts with `head(...)`, which renders as the page
+    header band because `.screen-head` bleeds to the content edges."""
     return f"""<!doctype html>
-<html lang="en"><head>
+<html lang="en" data-theme="light" data-density="comfortable">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FOUNDRY · {esc(label_of(screen))}</title>
+<title>{esc(label_of(screen))} · Foundry</title>
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body data-screen="{esc(screen)}">
-<div class="shell">
-  <aside class="rail">
-    <div class="mark"><b>FOUNDRY</b><span>machine room</span></div>
-    <nav class="nav">{nav(screen)}</nav>
-    <div class="rail-foot">{build or "no build stamp"}</div>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <span class="glyph">F</span>
+      <span><b>FOUNDRY</b><span>software factory</span></span>
+    </div>
+    <button class="search-pill" type="button" data-palette>
+      {icon("search")}<span>Go to…</span><kbd>⌘K</kbd>
+    </button>
+    <nav class="nav" aria-label="Primary">{nav(screen)}</nav>
+    <div class="side-foot">
+      {pips or '<span class="pip ok"><em></em>local · offline</span>'}
+      <div class="side-tools">
+        <button class="icon-btn" type="button" data-theme-toggle aria-label="Toggle theme">{icon("sun", 13)} theme</button>
+        <button class="icon-btn" type="button" data-density-toggle aria-label="Toggle density">{icon("density", 13)} density</button>
+      </div>
+      {build}
+    </div>
   </aside>
-  <div class="main">
-    <div class="topbar">
-      {crumb}
-      <span class="spacer"></span>
-      <div class="pips">{pips}</div>
-      <span class="clock" id="clock">--:--:--</span>
-    </div>
-    <main>{content}</main>
-    <div class="ticker">
-      <span class="lbl">ledger</span>
-      <div class="lane" id="ticker-lane">{ticker or '<span class="dim">no ledger entries yet</span>'}</div>
-    </div>
+  <div class="canvas">
+    <main class="content">{content}</main>
+  </div>
+</div>
+<div class="palette" id="palette" hidden>
+  <div class="palette-box" role="dialog" aria-modal="true" aria-label="Go to">
+    <input type="text" id="palette-input" placeholder="Go to a screen or search a run…" autocomplete="off">
+    <div class="palette-list" id="palette-list">{palette_list()}</div>
   </div>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -112,26 +165,51 @@ def page(screen: str, content: str, *, pips: str = "", build: str = "",
 </body></html>"""
 
 
-# ── primitives ──────────────────────────────────────────────────────────
-def head(idx: str, title: str, sub: str = "", action: str = "") -> str:
-    return (f'<div class="screen-head"><span class="idx">{esc(idx)}</span>'
-            f"<div><h1>{esc(title)}</h1>"
+def palette_list() -> str:
+    """Every destination the palette can reach, rendered server-side so the
+    filter is a DOM search and not a second source of navigation truth."""
+    return "".join(
+        f'<a href="/{slug}" data-palette-item><span class="lbl">{esc(label)}</span>'
+        f"<span>{esc(group)}</span></a>"
+        for group, items in NAV for slug, label, _icon in items)
+
+
+# ── page header ────────────────────────────────────────────────────────
+def head(title: str, sub: str = "", *, action: str = "", crumb: str = "",
+         tabbar: str = "", icon_name: str = "") -> str:
+    """The header band: breadcrumb, title (+icon), description, actions, tabs.
+
+    The breadcrumb, not a back arrow, is how a detail page says where it sits —
+    the pattern all five products use. `crumb` defaults to the title itself.
+    """
+    trail = crumb or _CRUMBS.get(title, title)
+    crumb_html = (f'<div class="crumbs"><a href="/">Factory</a>'
+                  f'<span class="sep">/</span><span>{trail if "<" in trail else esc(trail)}</span></div>')
+    glyph = f'<span style="color:var(--brand)">{icon(icon_name, 22)}</span>' if icon_name else ""
+    return (f'<div class="screen-head">'
+            f"{crumb_html}"
+            f'<div class="title-row"><div style="display:flex;gap:10px;align-items:center">'
+            f"{glyph}<div><h1>{title}</h1>"
             + (f'<div class="sub">{sub}</div>' if sub else "")
-            + f'</div><span class="spacer"></span>{action}</div>')
+            + f'</div></div><div class="actions">{action}</div></div>'
+            f"{tabbar}</div>")
 
 
+# ── primitives ─────────────────────────────────────────────────────────
 def panel(title: str, body: str, *, meta: str = "", action: str = "",
-          flush: bool = False, foot: str = "", idx: str = "") -> str:
+          flush: bool = False, foot: str = "") -> str:
+    """A card. No numbered headers: in this idiom a panel is titled by its
+    content, and the page's tabs carry the structure."""
     header = ""
-    if title or meta or action or idx:
-        # an empty header is a 34px bar of nothing: a metric strip is its own header
-        header = (f'<header>{f"<span class=dim>{esc(idx)}</span>" if idx else ""}'
-                  f"<b>{esc(title)}</b><span class=\"spacer\"></span>"
+    if title or meta or action:
+        header = (f'<header><b>{esc(title)}</b><span class="spacer"></span>'
                   f'<span class="meta">{meta}</span>{action}</header>')
-    body_html = body if flush else f'<div class="body">{body}</div>'
-    return (f'<section class="panel">{header}{body_html}'
-            + (f'<div class="foot">{foot}</div>' if foot else "")
-            + "</section>")
+    # Some callers hand over their own `.body` (they append a legend or a foot
+    # line after it); wrapping again would double the padding.
+    own_body = body.lstrip().startswith('<div class="body">')
+    body_html = body if (flush or own_body) else f'<div class="body">{body}</div>'
+    return f'<section class="panel">{header}{body_html}' + \
+        (f'<div class="foot">{foot}</div>' if foot else "") + "</section>"
 
 
 def metric(label: str, value: str, note: str = "", cls: str = "") -> str:
@@ -145,17 +223,16 @@ def strip(metrics: list[str]) -> str:
     return f'<div class="strip">{"".join(metrics)}</div>'
 
 
-def table(headers: list[tuple[str, str]], rows: list[str], *, empty: str = "no rows") -> str:
+def table(headers: list[tuple[str, str]], rows: list[str], *, empty: str = "No rows yet") -> str:
     if not rows:
         return f'<div class="empty">{empty}</div>'
     head_html = "".join(f'<th class="{cls}">{esc(h)}</th>' if cls else f"<th>{esc(h)}</th>"
                         for h, cls in headers)
-    return (f"<table><thead><tr>{head_html}</tr></thead>"
-            f"<tbody>{''.join(rows)}</tbody></table>")
+    return (f'<div class="table-wrap"><table><thead><tr>{head_html}</tr></thead>'
+            f"<tbody>{''.join(rows)}</tbody></table></div>")
 
 
 def row(*cells: str, cls: str = "") -> str:
-    """`cells` are pre-escaped HTML; use `cell()` for text values."""
     return f'<tr class="{cls}">' + "".join(cells) + "</tr>"
 
 
@@ -169,13 +246,18 @@ def num(value: object, cls: str = "num") -> str:
 
 
 def raw(value: object, cls: str = "") -> str:
-    """A cell whose value is already HTML (a tag, a link, a button).
-
-    Named `raw` so every use is a visible decision: escaping is the default and
-    this function exists for the handful of places that render a component.
-    """
+    """A cell whose value is already HTML. Named `raw` so each use is a decision."""
     klass = f' class="{cls}"' if cls else ""
     return f"<td{klass}>{value}</td>"
+
+
+def main_cell(title: str, sub: str = "", href: str = "") -> str:
+    """The two-line primary cell Kong and PagerDuty both use: name, then a muted
+    second line. Link on the name only, so the row stays scannable."""
+    name = f'<a class="cell-main" href="{esc(href)}">{esc(title)}</a>' if href else \
+        f'<span class="cell-main">{esc(title)}</span>'
+    sub_html = f'<span class="cell-sub">{esc(sub)}</span>' if sub else ""
+    return f"<td>{name}{sub_html}</td>"
 
 
 def tag(text: str, kind: str = "") -> str:
@@ -183,8 +265,17 @@ def tag(text: str, kind: str = "") -> str:
     return f'<span class="{klass}"><span class="dot"></span>{esc(text)}</span>'
 
 
-def a(href: str, text: str) -> str:
-    return f'<a href="{esc(href)}">{esc(text)}</a>'
+def a(href: str, text: str, cls: str = "") -> str:
+    klass = f' class="{cls}"' if cls else ""
+    return f'<a href="{esc(href)}"{klass}>{esc(text)}</a>'
+
+
+def kvlist(items_: list[tuple[str, str]]) -> str:
+    """Label on the left, a value (often a chip) on the right — the read-only
+    counterpart of `kv`, used where the value is a state rather than a number."""
+    return ('<div class="list">' + "".join(
+        f'<div class="li"><span class="k">{esc(label)}</span><span>{value}</span></div>'
+        for label, value in items_) + "</div>")
 
 
 def kv(pairs: list[tuple[str, str]]) -> str:
@@ -198,13 +289,16 @@ def pre(text: str, *, max_height: str = "") -> str:
 
 
 def empty(text: str, hint: str = "") -> str:
-    hint_html = f" · <kbd>{esc(hint)}</kbd>" if hint else ""
+    hint_html = f" <kbd>{esc(hint)}</kbd>" if hint else ""
     return f'<div class="empty">{esc(text)}{hint_html}</div>'
 
 
 def button(label: str, job: str = "", *, kind: str = "", confirm: str = "",
-           data: str = "") -> str:
-    """A button is a *named job* or nothing. There is no free-form command here."""
+           data: str = "", href: str = "") -> str:
+    """A button is a named job, or a link. Never a command."""
+    if href:
+        klass = f"btn {kind}".strip()
+        return f'<a class="{klass}" href="{esc(href)}">{esc(label)}</a>'
     attrs = []
     if job:
         attrs.append(f'data-job="{esc(job)}"')
@@ -216,13 +310,26 @@ def button(label: str, job: str = "", *, kind: str = "", confirm: str = "",
     return f'<button class="{klass}" type="button" {" ".join(attrs)}>{esc(label)}</button>'
 
 
-def bars(items: list[tuple[str, float, str]], *, hot_when_over: float | None = None) -> str:
-    """Label / track / value rows. `items` are (label, fraction 0..1, value text)."""
-    if not items:
-        return empty("no data yet")
-    top = max((v for _, v, _ in items), default=0) or 1
+def toolbar(left: str, right: str = "") -> str:
+    return f'<div class="toolbar">{left}<span style="flex:1"></span>{right}</div>'
+
+
+def segmented(items: list[tuple[str, str, str]], active: str) -> str:
+    """Filter control inside a view — Databricks uses these next to the tabs and
+    the distinction matters: tabs change the view, segments refine it."""
     out = []
-    for label, frac, value in items:
+    for label, href, key in items:
+        current = ' aria-current="page"' if key == active else ""
+        out.append(f'<a href="{esc(href)}"{current}>{label}</a>')
+    return f'<div class="seg">{"".join(out)}</div>'
+
+
+def bars(items_: list[tuple[str, float, str]], *, hot_when_over: float | None = None) -> str:
+    if not items_:
+        return empty("No data yet")
+    top = max((v for _, v, _ in items_), default=0) or 1
+    out = []
+    for label, frac, value in items_:
         width = max(0.0, min(1.0, frac / top if top > 1 else frac)) * 100
         hot = " hot" if hot_when_over is not None and frac > hot_when_over else ""
         out.append(f'<div class="bar-row"><span class="k">{esc(label)}</span>'
@@ -233,7 +340,6 @@ def bars(items: list[tuple[str, float, str]], *, hot_when_over: float | None = N
 
 
 def split_bar(parts: list[tuple[str, int, str]]) -> str:
-    """A single proportional bar: (label, count, colour)."""
     total = sum(c for _, c, _ in parts) or 1
     segs = "".join(f'<i style="width:{100 * c / total:.2f}%;background:{col}"></i>'
                    for _l, c, col in parts)
@@ -242,11 +348,11 @@ def split_bar(parts: list[tuple[str, int, str]]) -> str:
     return f'<div class="split">{segs}</div><div class="legend">{legend}</div>'
 
 
-def trace(items: list[dict]) -> str:
-    if not items:
-        return empty("no trace")
+def trace(items_: list[dict]) -> str:
+    if not items_:
+        return empty("No trace recorded")
     out = []
-    for step in items:
+    for step in items_:
         klass = "attention" if step.get("attention") else ("deny" if step.get("deny") else "")
         stamp = f'<span class="t">{esc(step.get("time", ""))}</span>' if step.get("time") else ""
         out.append(f'<li class="{klass}"><b>{esc(step.get("kind", ""))}</b> '

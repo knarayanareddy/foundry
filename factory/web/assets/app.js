@@ -1,21 +1,24 @@
-/* Foundry machine room — the entire client.
+/* Foundry console — the entire client.
  *
- * There is no framework here on purpose. The server renders every screen; this
- * file adds exactly four behaviours, each of which degrades to a plain page if
- * the script never runs:
+ * No framework, by design. The server renders every screen; this file adds the
+ * small set of behaviours a console needs and each one degrades to a readable
+ * page if the script never runs:
  *
- *   1. a clock, because a control room has one;
- *   2. buttons that start a *named job* and show its output as it runs;
- *   3. the policy editor's two-step stage → diff → apply;
- *   4. pasted-diff review.
+ *   1. rail preferences — theme and density, remembered locally;
+ *   2. the command palette (⌘K / Ctrl-K) over the server-rendered destinations;
+ *   3. buttons that start a *named job* and stream its output into a side panel;
+ *   4. the policy editor's two-step stage → diff → apply;
+ *   5. pasted-diff review.
  *
- * Every write goes through POST helpers that set the same-origin guard header.
+ * Every write goes through a POST helper that sets the same-origin guard header.
+ * Nothing here can name a command: a button carries a job name and nothing else.
  */
 (() => {
   "use strict";
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const root = document.documentElement;
 
   const toast = (message, bad = false) => {
     const el = $("#toast");
@@ -40,40 +43,117 @@
     return data;
   };
 
-  /* ── 1. clock ─────────────────────────────────────────────────────── */
-  const clock = $("#clock");
-  if (clock) {
-    const tick = () => {
-      const now = new Date();
-      clock.textContent = [now.getHours(), now.getMinutes(), now.getSeconds()]
-        .map((n) => String(n).padStart(2, "0")).join(":");
-    };
-    tick();
-    setInterval(tick, 1000);
+  /* ── 1. theme + density ───────────────────────────────────────────── */
+  const stored = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+  const store = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
+
+  const theme = stored("foundry.theme");
+  if (theme) root.dataset.theme = theme;
+  const density = stored("foundry.density");
+  if (density) root.dataset.density = density;
+
+  const themeButton = $("[data-theme-toggle]");
+  if (themeButton) {
+    themeButton.addEventListener("click", () => {
+      const next = root.dataset.theme === "dark" ? "light" : "dark";
+      root.dataset.theme = next;
+      store("foundry.theme", next);
+    });
+  }
+  const densityButton = $("[data-density-toggle]");
+  if (densityButton) {
+    densityButton.addEventListener("click", () => {
+      const next = root.dataset.density === "compact" ? "comfortable" : "compact";
+      root.dataset.density = next;
+      store("foundry.density", next);
+    });
   }
 
-  /* ── 2. jobs ──────────────────────────────────────────────────────── */
-  const drawer = () => {
-    let el = $("#job-drawer");
-    if (!el) {
-      el = document.createElement("section");
-      el.id = "job-drawer";
-      el.className = "panel";
-      el.style.marginTop = "14px";
-      el.innerHTML =
-        '<header><b>Job</b><span class="spacer"></span>' +
-        '<span class="meta" data-role="state">queued</span></header>' +
-        '<div class="body" style="padding:0"><pre data-role="log" style="max-height:340px">starting…</pre></div>';
-      const main = $("main");
-      if (main) main.prepend(el);
-    }
+  /* ── 2. command palette ───────────────────────────────────────────── */
+  const palette = $("#palette");
+  if (palette) {
+    const input = $("#palette-input");
+    const list = $("#palette-list");
+    const items = $$("[data-palette-item]", list);
+    let cursor = 0;
+
+    const visible = () => items.filter((a) => !a.hidden);
+
+    const paint = () => {
+      items.forEach((a) => a.classList.remove("sel"));
+      const shown = visible();
+      if (!shown.length) return;
+      cursor = Math.max(0, Math.min(cursor, shown.length - 1));
+      shown[cursor].classList.add("sel");
+      shown[cursor].scrollIntoView({ block: "nearest" });
+    };
+
+    const filter = () => {
+      const q = input.value.trim().toLowerCase();
+      items.forEach((a) => {
+        a.hidden = q !== "" && !a.textContent.toLowerCase().includes(q);
+      });
+      cursor = 0;
+      paint();
+    };
+
+    const open = () => {
+      palette.hidden = false;
+      palette.classList.add("on");
+      input.value = "";
+      filter();
+      input.focus();
+    };
+    const close = () => {
+      palette.classList.remove("on");
+      palette.hidden = true;
+    };
+
+    $("[data-palette]").addEventListener("click", open);
+    palette.addEventListener("click", (event) => {
+      if (event.target === palette) close();
+    });
+    input.addEventListener("input", filter);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { close(); return; }
+      if (event.key === "Enter") {
+        const shown = visible();
+        if (shown[cursor]) location.href = shown[cursor].href;
+        return;
+      }
+      if (event.key === "ArrowDown") { cursor += 1; paint(); event.preventDefault(); }
+      if (event.key === "ArrowUp") { cursor -= 1; paint(); event.preventDefault(); }
+    });
+    document.addEventListener("keydown", (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        palette.classList.contains("on") ? close() : open();
+      }
+    });
+  }
+
+  /* ── 3. jobs: a named job, streamed into a side panel ─────────────── */
+  const panel = () => {
+    let el = $("#job-panel");
+    if (el) return el;
+    el = document.createElement("section");
+    el.id = "job-panel";
+    el.className = "side-panel";
+    el.innerHTML =
+      '<header><b data-role="name">Job</b><span class="spacer"></span>' +
+      '<span class="meta" data-role="state">starting…</span>' +
+      '<button class="btn ghost sm" type="button" data-role="close" aria-label="Close">✕</button></header>' +
+      '<pre data-role="log">queued…</pre>';
+    document.body.appendChild(el);
+    $('[data-role="close"]', el).addEventListener("click", () => el.remove());
     return el;
   };
 
   const watch = (job) => {
-    const el = drawer();
+    const el = panel();
     const state = $('[data-role="state"]', el);
     const log = $('[data-role="log"]', el);
+    $('[data-role="name"]', el).textContent = job.name || "Job";
     const started = performance.now();
     const poll = async () => {
       try {
@@ -90,9 +170,9 @@
         toast(`${job.name}: ${current.status} (exit ${current.rc})`, current.rc !== 0);
         const link = document.createElement("a");
         link.href = `/jobs/${job.id}`;
-        link.textContent = "open full log →";
-        link.style.marginLeft = "12px";
-        state.appendChild(link);
+        link.textContent = "open in job log →";
+        link.className = "btn sm";
+        state.after(link);
         if (current.rc === 0) setTimeout(() => location.reload(), 900);
       } catch (err) {
         state.textContent = "poll failed";
@@ -121,7 +201,7 @@
     });
   });
 
-  /* ── 3. policy: validate → stage → apply ──────────────────────────── */
+  /* ── 4. policy: validate → stage → apply ──────────────────────────── */
   const stageButton = $("#policy-stage");
   if (stageButton) {
     const state = $("#policy-state");
@@ -139,8 +219,8 @@
           staged.diff.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])) +
           "</div>" +
           '<div class="row" style="margin-top:10px">' +
-          `<button class="btn primary" id="policy-apply" data-token="${staged.token}">Apply (writes a backup first)</button>` +
-          '<span class="muted" style="font-size:11px">' +
+          `<button class="btn primary" id="policy-apply" data-token="${staged.token}">Apply — writes a backup first</button>` +
+          '<span class="muted" style="font-size:12px">' +
           `${staged.entries_before ?? "?"} → ${staged.entries_after} entries · ` +
           `${staged.before_bytes} → ${staged.after_bytes} bytes</span></div>`;
         $("#policy-apply").addEventListener("click", async (event) => {
@@ -176,7 +256,7 @@
     });
   });
 
-  /* ── 4. review a pasted diff ──────────────────────────────────────── */
+  /* ── 5. review a pasted diff ──────────────────────────────────────── */
   const reviewButton = $("#review-paste");
   if (reviewButton) {
     reviewButton.addEventListener("click", async () => {

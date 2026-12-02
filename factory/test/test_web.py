@@ -96,18 +96,45 @@ class StructureTests(unittest.TestCase):
                 for marker in ("&lt;span", "&lt;a href", "&lt;button"):
                     self.assertNotIn(marker, html, f"{name} double-escapes {marker}")
 
-    def test_the_shell_carries_nav_and_the_ticker(self) -> None:
+    def test_the_shell_carries_a_rail_a_palette_and_a_current_marker(self) -> None:
         page = components.page("deck", "x", pips="", build="b")
         self.assertIn('aria-current="page"', page)
-        self.assertIn('id="ticker-lane"', page)
+        self.assertIn('class="side"', page)
+        self.assertIn('id="palette"', page)
         self.assertIn('href="/assets/app.css"', page)
         self.assertEqual(problems_in(page), [])
+
+    def test_every_screen_marks_itself_in_the_rail(self) -> None:
+        for name, builder in SCREENS.items():
+            with self.subTest(screen=name):
+                page = components.page(name, builder(ROOT), pips="", build="")
+                self.assertIn(f'href="/{name}" aria-current="page"', page)
+
+    def test_page_tabs_mark_the_active_one(self) -> None:
+        bar = components.tabs([("A", "/x?tab=a", "a"), ("B", "/x?tab=b", "b")], "b")
+        self.assertIn('href="/x?tab=b" aria-current="page"', bar)
+        self.assertEqual(problems_in(bar), [])
+
+    def test_the_run_list_tabs_partition_the_set(self) -> None:
+        board = data.runs(ROOT)
+        everything = screens.runs(ROOT, "", "all").count("<tr")
+        helped = screens.runs(ROOT, "", "help").count("<tr")
+        self.assertGreaterEqual(everything, helped)
+        self.assertIn('href="/runs?tab=nochain"', screens.runs(ROOT, "", "all"))
+
+    def test_every_run_detail_tab_renders_a_panel(self) -> None:
+        run_id = data.runs(ROOT)["runs"][0]["run_id"]
+        for tab in ("trace", "artifacts", "ledger", "budget"):
+            with self.subTest(tab=tab):
+                html = screens.run_detail(ROOT, run_id, tab)
+                self.assertIn(f'aria-current="page"', html)
+                self.assertGreater(len(html), 900)
 
     def test_a_run_page_renders_trace_and_artifacts(self) -> None:
         run_id = data.runs(ROOT)["runs"][0]["run_id"]
         html = screens.run_detail(ROOT, run_id)
         self.assertIn("Decision trace", html)
-        self.assertIn("journal.jsonl" if False else "ledger.jsonl", html)
+        self.assertIn(f"/evidence/runs/{run_id}/ledger.jsonl", html)
         self.assertEqual(problems_in(html), [])
 
     def test_an_unknown_run_is_none(self) -> None:
@@ -326,7 +353,8 @@ class ServerTests(unittest.TestCase):
         code, ctype, body = self.call("/assets/app.css")
         self.assertEqual(code, 200)
         self.assertIn("text/css", ctype)
-        self.assertIn("--amber", body)
+        self.assertIn("--brand", body)
+        self.assertIn('[data-theme="dark"]', body)
         code, ctype, _ = self.call("/assets/app.js")
         self.assertIn("javascript", ctype)
 
