@@ -26,7 +26,7 @@ working directory.
 
 | Tool | What it answers | Writes |
 |---|---|---|
-| `foundry_board` | The session row as data: runs, done, needs help, gate pass rate, measured spend, tokens, chain verification and eval results | no |
+| `foundry_board` | The session row as data: runs, done, needs help, gate pass rate, measured spend, tokens, chain verification and eval results — plus the stopped runs grouped by cause, with each group's next step | no |
 | `foundry_runs` | The run list, optionally narrowed the way the Runs screen narrows it: tab (all, done, help, nochain) and a text query over run id, ticket and outcome | no |
 | `foundry_run` | One run in full enough to answer 'why did this stop': outcome, both hash chains, budget, and the stage list | no |
 | `foundry_gate` | The quality gate: severities that must be fixed or may be flagged, the dispositions that clear a finding, and the pass rate over runs that reached a gate | no |
@@ -62,7 +62,11 @@ it.
 → tools/call  foundry_board
 ← {"runs": 54, "done": 20, "needs_help": 34, "gate_pass_rate": 0.37,
    "chains_verified": 48, "chains_total": 54, "spend_usd": 0.954,
-   "evals": {"solved": 10, "cases": 10, "drift": []}}
+   "evals": {"solved": 10, "cases": 10, "drift": []},
+   "stop_reasons": {"total": 34, "groups": [
+     {"cause": "criteria", "label": "No acceptance criteria", "runs": 13,
+      "tickets": [8], "next": "Add a `## Acceptance criteria` section to ticket #8, …"},
+     …]}}
 
 → tools/call  foundry_job_start {"name": "kpi"}
 ← {"id": "20261202-224501-kpi-9f2a", "status": "running", "mutating": false,

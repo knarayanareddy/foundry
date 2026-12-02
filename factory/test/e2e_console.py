@@ -372,6 +372,28 @@ def main() -> int:
     _, deck_html, _ = get("/deck")
     check(str(len(runs_api)) in deck_html, "the overview agrees with the runs API")
 
+    # the rollup is the deck's answer to "what do I do now": one row per cause,
+    # counts that add up to the stuck runs, and a next step with each.
+    stuck = [r for r in runs_api if "needs-help" in (r.get("outcome") or "")]
+    if stuck:
+        check("Why runs need a person" in deck_html,
+              "the overview groups stuck runs by cause")
+        check(f"{len(stuck)} of {len(runs_api)} runs" in deck_html,
+              "the rollup counts every stuck run",
+              f"expected {len(stuck)} of {len(runs_api)}")
+        check("to unblock" in deck_html, "each cause carries a next step")
+        stopped = stuck[0]["run_id"]
+        status, run_html, _ = get(f"/runs/{stopped}")
+        check(status == 200 and "What this run needs" in run_html,
+              "a stopped run's page says what it needs", f"got {status}")
+        check("To unblock:" in run_html, "a stopped run's page says what unblocks it")
+        status, help_html, _ = get("/runs?tab=help")
+        known = ("No acceptance criteria", "Open design questions", "Checks failed",
+                 "Budget exhausted", "Outside allowed files", "A fix round stalled",
+                 "Review missing on the head", "Unclassified", "Unstated")
+        check(status == 200 and any(f"· {label}" in help_html for label in known),
+              "the needs-a-human list names each row's cause", f"got {status}")
+
     print("\n== refusals ==")
     check(get("/no-such-screen")[0] == 404, "an unknown screen is 404")
     check(get("/runs/run-does-not-exist")[0] == 404, "an unknown run is 404")

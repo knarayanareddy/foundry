@@ -82,8 +82,41 @@ def deck(root: str = ".") -> str:
             metric("chains", f"{chain['verified']}/{len(chain['chains'])}",
                    _chain_note(chain), _chain_kind(chain)),
         ]),
-        '<div class="grid g-21 mt16">',
     ]
+
+    # Why the stuck half is stuck, grouped by cause. The counts are rows, the
+    # cause is the run's own stop line read through `data.stop_reason`, and the
+    # next step sits beside the rule that recognised it. A line no rule matches
+    # is shown as unclassified rather than filed under a neighbour.
+    roll = data.stop_reasons(root)
+    if roll["total"]:
+        why_rows = []
+        for g in roll["groups"]:
+            newest: dict[object, str] = {}
+            for run in g["runs"]:
+                if run["ticket"] is not None:
+                    newest.setdefault(run["ticket"], run["run_id"])
+            chips = " · ".join(a(f"/runs/{newest[t]}", f"#{t}")
+                               for t in g["tickets"][:6])
+            rest = len(g["tickets"]) - 6
+            if rest > 0:
+                chips += f' <span class="dim">+{rest} more</span>'
+            why_rows.append(row(
+                main_cell(g["label"], g["note"]),
+                num(count(g["count"])),
+                raw(chips or '<span class="dim">no ticket</span>'),
+                raw(markdown.inline(g["action"])),
+            ))
+        body.append(panel("Why runs need a person", table(
+            [("cause", ""), ("runs", "num"), ("tickets", ""), ("to unblock", "")],
+            why_rows, scroll=True),
+            flush=True,
+            meta=f"{roll['total']} of {m['available']} runs",
+            foot="the cause is the run's own stop line; a line that matches no rule is "
+                 "reported unclassified, never folded into a neighbour. "
+                 '<a href="/runs?tab=help">every run that needs a person →</a>'))
+
+    body.append('<div class="grid g-21 mt16">')
 
     run_rows = []
     for r in m["board"]["runs"][:9]:
@@ -222,10 +255,15 @@ def runs(root: str = ".", query: str = "", tab: str = "all") -> str:
         haystack = f"{r['run_id']} {r['ticket']} {r['outcome']}".lower()
         if q and q not in haystack:
             continue
+        sub = f"ticket #{r['ticket']}" if r["ticket"] is not None else "no ticket"
+        if "needs-help" in (r["outcome"] or ""):
+            # the same reading the overview groups by, so a row and a bar agree
+            read = data.stop_reason(data.stop_lines(root, r), ticket=r["ticket"],
+                                    budget_status=r["budget_status"] or "",
+                                    outcome=r["outcome"] or "")
+            sub += f" · {read['label']}"
         rows.append(row(
-            main_cell(r["run_id"],
-                      f"ticket #{r['ticket']}" if r["ticket"] is not None else "no ticket",
-                      href=f"/runs/{r['run_id']}"),
+            main_cell(r["run_id"], sub, href=f"/runs/{r['run_id']}"),
             raw(outcome_tag(r["outcome"])),
             num(r["rounds"]),
             num(count(r["tokens"])),
@@ -314,6 +352,22 @@ def run_detail(root: str, run_id: str, tab: str = "trace") -> str | None:
                    "ok" if ledger_ok else "bad"),
         ]),
     ]
+
+    # A stopped run's page should answer "what do I do now?" above the evidence,
+    # in the run's own words and with the next step beside them.
+    if "needs-help" in (s["outcome"] or "") or "needs-help" in (s.get("attention") or [""])[0]:
+        needs = data.stop_reason(detail.get("attention"), ticket=s["ticket"],
+                                 budget_status=budget.get("status") or "",
+                                 outcome=s["outcome"] or "")
+        said = "\n".join(detail.get("attention") or [])
+        body.append(panel("What this run needs", (
+            f'<div class="body">'
+            f'<p><b>{esc(needs["label"])}</b> — {esc(needs["note"])}.</p>'
+            + (pre(said, max_height="150px") if said else
+               '<p class="dim">The journal records no stop line for this run.</p>')
+            + f'<p><b>To unblock:</b> {markdown.inline(needs["action"])}</p>'
+            f'</div>'),
+            meta=f"read from {len(detail.get('attention') or [])} stop line(s)"))
 
     if detail["ledger_problems"] or detail["journal_problems"]:
         body.append(panel("Integrity problems", pre(

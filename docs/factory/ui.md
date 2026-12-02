@@ -297,7 +297,7 @@ of the answer.
 
 | # | screen | the question it answers | tabs |
 |---|---|---|---|
-| 01 | **Overview** | what is happening now: throughput, spend, gate pass rate, integrity, eval health, readiness | - |
+| 01 | **Overview** | what is happening now: throughput, spend, gate pass rate, integrity, eval health, readiness — and **why runs stopped**, grouped by cause with the next step for each | - |
 | 02 | **Runs** | every run on disk | All runs / Agent-done / Needs a human / No chain |
 | 02·1 | **Run detail** | one run, verified | Trace / Artifacts / Ledger / Budget |
 | 03 | **Tickets** | which tickets have evidence, and why this is *not* the forge queue | - |
@@ -315,6 +315,29 @@ of the answer.
 | 15 | **Job log** | the registry of things a button may do, and the audit trail of what it did | - |
 
 | 16 | **Design system** | every component in every state, drawn by the same functions the screens call | tabs / facets / buttons / chips, as samples |
+## Why a run stopped, and what unblocks it
+
+The overview's second panel is not a chart of outcomes; it is a reading of the
+runs' own stop lines. `data.stop_reasons()` takes the `attention` line the
+runner wrote (journal first, the `**finish**` line in `run-log.md` for runs
+older than the journal), matches it against an ordered list of causes in
+`data.REASONS`, and returns one row per cause with a count, the tickets
+involved, and the next step. The next step is stored beside the rule that
+recognises the cause, so the two cannot drift.
+
+Two refusals make it trustworthy:
+
+- **A line no rule matches is `other`, printed in its own words** — never folded
+  into a neighbouring cause, never dropped. A rollup that hides what it cannot
+  explain is worse than none.
+- **A run with no stop line is `unstated`**, not guessed, and it says so.
+
+The same reading appears three times, always from one function: the overview's
+table, the cause on each row of `Runs → Needs a human`, and the
+`What this run needs` panel at the top of a stopped run's page. The MCP board
+tool returns it too, so an assistant and the screen cannot disagree about why
+the factory is stuck.
+
 ## The write model
 
 The evidence server (`make dashboard`, port 8765) is read-only by construction.

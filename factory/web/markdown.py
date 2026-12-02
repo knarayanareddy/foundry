@@ -36,6 +36,12 @@ def _inline(text: str) -> str:
     return _LINK.sub(link, out)
 
 
+def inline(text: str) -> str:
+    """One escaped line with `code` and **bold**. For copy we wrote ourselves
+    (a next step, a caption) rather than a document read off disk."""
+    return _inline(str(text))
+
+
 def render(text: str) -> str:
     lines = text.replace("\r\n", "\n").split("\n")
     out: list[str] = []
