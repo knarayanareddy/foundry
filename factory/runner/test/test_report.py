@@ -175,11 +175,21 @@ class ServeTests(ReportFixture):
         self.thread.join(timeout=10)
         super().tearDown()
 
-    def test_root_serves_the_report(self) -> None:
+    def test_root_serves_the_dashboard(self) -> None:
+        """`/` became the dashboard in roadmap 7; the full report moved to
+        `/report` and is still served (asserted next)."""
         with urllib.request.urlopen(
                 f"http://127.0.0.1:{self.port}/", timeout=10) as resp:
             self.assertEqual(resp.status, 200)
             self.assertIn("text/html", resp.headers["Content-Type"])
+            body = resp.read().decode("utf-8")
+        self.assertIn("factory dashboard", body)
+        self.assertIn(self.good_run, body)
+
+    def test_report_is_served_under_its_own_path(self) -> None:
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{self.port}/report", timeout=10) as resp:
+            self.assertEqual(resp.status, 200)
             body = resp.read().decode("utf-8")
         self.assertIn("Foundry evidence report", body)
         self.assertIn(self.good_run, body)

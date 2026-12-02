@@ -319,9 +319,10 @@ def render(report: ReviewReport) -> str:
 # ----------------------------------------------------------------------
 # diff acquisition
 # ----------------------------------------------------------------------
-def _git(*args: str) -> str:
+def _git(*args: str, cwd: str | None = None) -> str:
     try:
-        proc = subprocess.run(["git", *args], capture_output=True, text=True, timeout=120)
+        proc = subprocess.run(["git", *args], capture_output=True, text=True,
+                              timeout=120, cwd=cwd)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ReviewError(f"git {' '.join(args)} failed: {exc}") from exc
     if proc.returncode != 0:
@@ -329,11 +330,23 @@ def _git(*args: str) -> str:
     return proc.stdout
 
 
-def diff_from_git(base: str | None) -> str:
-    """Diff of HEAD against `base`, or every uncommitted change when no base."""
+def diff_from_git(base: str | None, cwd: str | None = None) -> str:
+    """Diff of the working tree against the merge base of `base`.
+
+    Deliberately not `base...HEAD`: a review you can only run *after* committing
+    is a review that happens after the habit has formed. Extended past the merge
+    base, the same command covers the branch and whatever is still in the
+    working tree — and on CI's clean checkout the two are identical.
+    `base=None` reviews only uncommitted work. `cwd` reviews another checkout.
+    """
     if base:
-        return _git("diff", f"{base}...HEAD")
-    return _git("diff", "HEAD")
+        try:
+            merge_base = _git("merge-base", base, "HEAD", cwd=cwd).strip()
+        except ReviewError:
+            # no common ancestor: show the two revisions rather than nothing
+            return _git("diff", f"{base}...HEAD", cwd=cwd)
+        return _git("diff", merge_base or base, cwd=cwd)
+    return _git("diff", "HEAD", cwd=cwd)
 
 
 def record(path: str, report: ReviewReport, extra: dict | None = None) -> None:

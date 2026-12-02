@@ -11,12 +11,13 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 
 from factory.review import (PROTECTED_PATHS, ReviewError, apply_threshold,
-                            changed_files, ledger_event, main, record, render,
-                            review_diff)
+                            changed_files, diff_from_git, ledger_event, main,
+                            record, render, review_diff)
 from factory.runner.gates import GatePolicy
 from factory.runner.ledger import HEAD_NAME, LEDGER_NAME, Ledger, read_head, verify_ledger
 
@@ -294,6 +295,47 @@ class CliTests(unittest.TestCase):
             payload = json.load(fh)
         self.assertEqual(payload["verdict"], "changes-requested")
         self.assertEqual(payload["source"], path)
+
+
+class GitTests(unittest.TestCase):
+    """`--base` must see the working tree, or nobody runs it before committing."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self._git("init", "-q", "-b", "main")
+        self._git("config", "user.email", "review@example.invalid")
+        self._git("config", "user.name", "review test")
+        self._write("pulse/digest.py", "x = 1\n")
+        self._git("add", "-A")
+        self._git("commit", "-qm", "base")
+
+    def _git(self, *args: str) -> str:
+        out = subprocess.run(["git", *args], cwd=self.tmp, check=True,
+                             capture_output=True, text=True)
+        return out.stdout
+
+    def _write(self, name: str, text: str) -> None:
+        path = os.path.join(self.tmp, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def test_uncommitted_change_is_reviewed_without_a_base(self) -> None:
+        self._write("pulse/digest.py", "x = 2\n")
+        diff = diff_from_git(None, cwd=self.tmp)
+        self.assertIn("+x = 2", diff)
+        self.assertIn("no-test-change", _rules(review_diff(diff)))
+
+    def test_base_reviews_the_branch_plus_the_working_tree(self) -> None:
+        self._git("checkout", "-q", "-b", "work")
+        self._write("pulse/added.py", "y = 1\n")
+        self._git("add", "-A")
+        self._git("commit", "-qm", "committed")
+        self._write("pulse/digest.py", "x = 3\n")      # still uncommitted
+        diff = diff_from_git("main", cwd=self.tmp)
+        self.assertIn("+y = 1", diff)
+        self.assertIn("+x = 3", diff)
 
 
 class LedgerTests(unittest.TestCase):
