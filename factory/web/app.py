@@ -23,12 +23,13 @@ import mimetypes
 import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
 
 from .components import esc
 
 from .. import review as reviewpass
-from . import components, data, fmt, jobs, policyedit, registry, screens
+from . import (components, data, fmt, jobs, policyedit, registry, screens,
+               screens_intake)
 from . import screens_map, screens_ops, screens_proof, screens_setup, screens_style
 
 DEFAULT_HOST = "0.0.0.0"
@@ -40,6 +41,7 @@ ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 #: the rail cannot reach is a bug, and so is a destination with no route.
 SIMPLE_SCREENS = {
     "deck": screens.deck,
+    "intake": screens_intake.intake,
     "tickets": screens.tickets,
     "gates": screens.gates,
     "access": screens_ops.access,
@@ -266,6 +268,8 @@ class Handler(BaseHTTPRequestHandler):
             content = screens_map.map_screen(root, query.get("node", ""),
                                              query.get("kind", ""), query.get("q", ""),
                                              live=query.get("live", "") != "0")
+        elif slug == "tickets":
+            content = screens.tickets(root, query.get("opened", ""))
         elif slug in SIMPLE_SCREENS:
             content = SIMPLE_SCREENS[slug](root)
         elif slug == "jobs":
@@ -280,11 +284,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _page(self, slug: str, content: str, head_only: bool = False) -> None:
         """Wrap one screen body in the shell and send it."""
-        pips, session = self.server.app.chrome()
-        html = components.page(slug, content, pips=pips,
-                               build=self.server.app.build_stamp(), session=session,
-                               **self.server.app.prefs(self.headers.get("Cookie", "")))
-        self._html(200, html, head_only)
+        self._html(200, self._shell(slug, content), head_only)
 
     def _404(self, slug: str, what: str, href: str, label: str,
              head_only: bool = False) -> None:
@@ -400,10 +400,105 @@ class Handler(BaseHTTPRequestHandler):
             return {"_invalid": f"not JSON: {exc}"}
         return payload if isinstance(payload, dict) else {"_invalid": "body must be an object"}
 
+    def _form_body(self) -> dict[str, str]:
+        """A urlencoded body, so the intake form works with the script off."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return {}
+        if length <= 0 or length > MAX_BODY:
+            return {}
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip()
+        if ctype != "application/x-www-form-urlencoded":
+            return {}
+        raw_body = self.rfile.read(length).decode("utf-8", "replace")
+        return {key: values[0] for key, values in parse_qs(raw_body, keep_blank_values=True).items()}
+
+    def _guard_form(self) -> bool:
+        """The same-origin rule for a form that cannot send a header.
+
+        A native `<form>` post cannot set `X-Foundry-Ui`, so this path asks for
+        the same thing in the two ways a form can carry it: an `Origin` header
+        that matches `Host` — *required* here, where the JSON path merely checks
+        it when present — and a `ui=1` field. A cross-site form post fails the
+        first; a same-site one is a script running on our own page, which the
+        header rule does not stop either.
+        """
+        origin = self.headers.get("Origin") or ""
+        host = self.headers.get("Host", "")
+        if not origin or urlsplit(origin).netloc != host:
+            self._drain()
+            self._json(403, {"error": "form writes need a same-origin Origin header"})
+            return False
+        return True
+
+    def _intake(self, path: str) -> None:
+        """The ticket form: preview (stage), then one confirm (apply).
+
+        Both are ordinary form posts with a real page back, because this is the
+        one write in the console that a person may reasonably want to do with the
+        script switched off.
+        """
+        root = self.server.root
+        if not self._guard_form():
+            return
+        fields = self._form_body()
+        if not fields:
+            self._json(400, {"error": "expected a urlencoded form body"})
+            return
+        if fields.get("ui") != "1":
+            self._json(403, {"error": "missing the form marker"})
+            return
+
+        if path == "/intake":
+            values = {key: str(fields.get(key, "")) for key in
+                      ("title", "why", "criteria", "must_not_break", "allowed")}
+            markdown = screens_intake.render_markdown(
+                values["title"], values["why"], values["criteria"],
+                values["must_not_break"], values["allowed"])
+            number, _ = screens_intake.next_ticket(root)
+            target = screens_intake.ticket_path(values["title"], number)
+            try:
+                staged = policyedit.stage(root, target, markdown)
+            except policyedit.PolicyError as exc:
+                values["markdown"] = markdown
+                self._html(400, self._shell("intake", screens_intake.intake(
+                    root, values, str(exc))))
+                return
+            values["markdown"] = markdown
+            self._html(200, self._shell("intake", screens_intake.intake(
+                root, values, "", staged)))
+            return
+
+        try:
+            done = policyedit.apply(root, str(fields.get("token", "")))
+        except policyedit.PolicyError as exc:
+            self._html(400, self._shell("intake", screens_intake.intake(
+                root, {}, str(exc))))
+            return
+        # 303: the browser turns the confirm into a read of the tickets screen,
+        # so a refresh cannot write a second ticket.
+        self.send_response(303)
+        self.send_header("Location", f"/tickets?opened={quote_plus(done['file'].split('/')[-1])}")
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def _shell(self, slug: str, content: str) -> str:
+        pips, session = self.server.app.chrome()
+        return components.page(slug, content, pips=pips,
+                               build=self.server.app.build_stamp(), session=session,
+                               **self.server.app.prefs(self.headers.get("Cookie", "")))
+
     def _post(self) -> None:
+        path = unquote(urlsplit(self.path).path)
+        if path in ("/intake", "/intake/apply"):
+            # a native form cannot send the UI header; it carries the same
+            # promise in an Origin header and a field (see _guard_form)
+            self._intake(path)
+            return
         if not self._guard():
             return
-        path = unquote(urlsplit(self.path).path)
         root = self.server.root
         payload = self._body()
         if "_invalid" in payload:

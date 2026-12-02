@@ -103,6 +103,17 @@ def style(root: str = ".") -> str:
              "Long tables pass scroll=True, which gives the wrapper its own scrollport so the "
              "column heads can pin while the rows move under them."))
 
+    body.append(panel("Notices", (
+        '<div class="callout ok"><b>This would pass gate 0.</b> A notice that a person '
+        'did the thing right says what was checked, not that it was "successful".</div>'
+        '<div class="callout bad"><b>Not saved.</b> the gate would refuse this: at least '
+        'one <code>- [ ]</code> criterion under ## Acceptance criteria. A refusal names '
+        'the rule and the place, and the form keeps what was typed.</div>'
+        '<div class="callout">An ordinary notice, for context that is neither good nor '
+        'bad news.</div>'), flush=False,
+        foot="One shape, three tones. The only place this console raises its voice "
+             "about a write."))
+
     body.append(panel("Empty state", empty("no evidence in this directory yet",
                                            hint="press Simulate"), flush=False,
                       foot="The empty state says what would fill it, not just that it is empty."))

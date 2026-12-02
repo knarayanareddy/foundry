@@ -62,9 +62,9 @@ const boot = (fetchImpl, doc = DECK, from = FROM, withApp = true) => {
   return { window, errors };
 };
 
-const stub = (calls, body) => async (url) => {
+const stub = (calls, body, match = TO) => async (url) => {
   calls.push({ url: String(url), soft: true });
-  if (String(url).includes(TO)) return { ok: true, status: 200, text: async () => body };
+  if (String(url).includes(match)) return { ok: true, status: 200, text: async () => body };
   return { ok: false, status: 404, text: async () => "" };
 };
 
@@ -212,6 +212,35 @@ const MAP = await get("/map");
   const panel = window.document.querySelector("#map-detail");
   check(!panel.hidden, "the server rendered the node's panel under the map");
   check(panel.textContent.includes("Sealed acceptance"), "it is the right node's panel");
+}
+
+/* ── 9. the one write: a form, not a fetch ─────────────────────────────── */
+{
+  const intake = await get("/intake");
+  const { window, errors } = boot(stub([], intake), intake, "/intake");
+  const form = window.document.querySelector("form.intake");
+  check(!!form, "the ticket form is on the page");
+  check(form && form.getAttribute("method") === "post",
+    "it posts, so it works with the script switched off");
+  check(!!window.document.querySelector('form.intake input[name="ui"]'),
+    "the form carries the marker the server asks for");
+  check(!!window.document.querySelector('form.intake textarea[name="criteria"]'),
+    "the criteria box is a textarea, not a one-line field");
+
+  /* leaving the form by the rail is a soft navigation like any other */
+  const tickets = await get("/tickets");
+  const rail = [...window.document.querySelectorAll("a")].filter(
+    (a) => a.getAttribute("href") === "/tickets");
+  check(rail.length > 0, "the rail offers a way to the tickets screen");
+  const calls = [];
+  window.fetch = stub(calls, tickets, "/tickets");
+  click(window, rail[0]);
+  await new Promise((r) => setTimeout(r, 60));
+  check(calls.length === 1, "clicking the rail from the form reads the next page",
+    `${calls.length} reads`);
+  check(window.document.title.toLowerCase().includes("tickets"),
+    "the title followed", window.document.title);
+  check(errors.length === 0, "no script errors on the form", errors.join("; "));
 }
 
 const failed = results.filter((r) => !r.ok).length;

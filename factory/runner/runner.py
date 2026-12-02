@@ -64,6 +64,17 @@ LABEL_STUCK = "agent-stuck"
 TEMPLATE_SECTIONS = ("## Acceptance criteria", "## Must not break")
 ALLOWED_FILES_SECTION = "## Allowed files"
 
+
+def ticket_problems(body: str) -> list[str]:
+    """The documentary half of GATE 0, in one place.
+
+    The runner refuses a ticket that fails this; the console's intake form will
+    not save one that fails it either. Two copies of this rule would let the
+    form create a ticket the gate then refuses, which is the worst of both.
+    """
+    low = (body or "").lower()
+    return [section for section in TEMPLATE_SECTIONS if section.lower() not in low]
+
 #: Paths where a change needs human eyes even when the gate is green
 #: (`docs/factory/governance.md` §3). Glob-matched against the branch diff so the
 #: reviewer sees them called out in the PR body instead of having to diff by hand.
@@ -442,9 +453,9 @@ class Runner:
             if not decision.allowed:
                 return "; ".join(decision.reasons) or "admission denied by policy"
             return None
-        for section in TEMPLATE_SECTIONS:
-            if section.lower() not in ticket.body.lower():
-                return f"ticket #{ticket.number} is missing the required '{section}' section"
+        missing = ticket_problems(ticket.body)
+        if missing:
+            return f"ticket #{ticket.number} is missing the required '{missing[0]}' section"
         return None
 
     def _observed_changes(self, base_sha: str,

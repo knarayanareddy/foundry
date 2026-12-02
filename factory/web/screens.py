@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 
 from . import data, jobs, markdown, policyedit
@@ -427,7 +428,7 @@ def _stage_note(detail: dict, stage: str) -> str:
 
 
 # ── 03 tickets ─────────────────────────────────────────────────────────
-def tickets(root: str = ".") -> str:
+def tickets(root: str = ".", opened: str = "") -> str:
     items = data.tickets(root)
     rows = [row(cell(f"#{t['ticket']}" if t["ticket"] != "-" else "-", "mono"),
                 raw(a(f"/runs/{t['last']}", t["last"]), "mono dim"),
@@ -436,10 +437,20 @@ def tickets(root: str = ".") -> str:
                 cell(ago(t["last_started"]), "dim nowrap"))
             for t in items]
     done = sum(1 for t in items if t["outcome"] == "agent-done")
-    body = [
+    banner = ""
+    if opened and re.fullmatch(r"ticket-\d+-[a-z0-9-]+\.md", opened):
+        banner = (f'<div class="callout ok" role="status"><b>Opened '
+                  f'<code>tickets/{esc(opened)}</code>.</b> The forge does not know '
+                  f"about it yet — open the issue there and label it "
+                  f"<code>ready-for-agent</code> to start a run. This screen counts "
+                  f"only tickets that have evidence, so yours is absent until it "
+                  f"runs.</div>")
+    body = [banner] if banner else []
+    body += [
         head("Tickets",
              "Tickets observed in evidence. The live queue lives in the forge; this screen will "
-             "not pretend to know a ticket it has never seen a run for."),
+             "not pretend to know a ticket it has never seen a run for.",
+             action=a("/intake", "Open a ticket", cls="btn")),
         strip([
             metric("tickets", count(len(items)), "with at least one run"),
             metric("done", count(done), "latest run finished", "ok"),

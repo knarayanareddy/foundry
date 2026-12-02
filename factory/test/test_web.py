@@ -13,6 +13,7 @@ import re
 import shutil
 import tempfile
 import threading
+import urllib.parse
 import unittest
 from html.parser import HTMLParser
 
@@ -632,6 +633,206 @@ class MapTests(unittest.TestCase):
             self.assertNotIn(claim, body.lower())
 
 
+class IntakeTests(unittest.TestCase):
+    """Writing a ticket: the form, the gate's own rule, and one write per token.
+
+    The root is built here rather than copied from the repo, so the next number
+    is a fact of the fixture instead of a fact of how many tickets happen to be
+    checked in today.
+    """
+
+    EXISTING = ("# An existing ticket\n\n## What/Why\nold\n\n"
+                "## Acceptance criteria\n- [ ] old\n\n## Must not break\n- old\n")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(cls.root, "evidence", "runs"))
+        os.makedirs(os.path.join(cls.root, "tickets"))
+        for name in ("policy", "rules", "playbooks", "gates", "models", "authz"):
+            src = os.path.join(ROOT, "factory", name)
+            if os.path.isdir(src):
+                shutil.copytree(src, os.path.join(cls.root, "factory", name),
+                                dirs_exist_ok=True)
+        cls.server = app.FoundryServer("127.0.0.1", 0, cls.root, quiet=True)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+        shutil.rmtree(cls.root, True)
+
+    def setUp(self) -> None:
+        """Every test starts from the same one ticket, so a number in an
+        assertion is a fact of the fixture and not of test order."""
+        base = os.path.join(self.root, "tickets")
+        for name in os.listdir(base):
+            os.remove(os.path.join(base, name))
+        with open(os.path.join(base, "ticket-09-existing.md"), "w", encoding="utf-8") as fh:
+            fh.write(self.EXISTING)
+
+    # -- helpers ---------------------------------------------------------
+    def call(self, path, method="GET", form=None, origin="http://127.0.0.1", ctype=""):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        headers = {}
+        body = None
+        if form is not None:
+            body = urllib.parse.urlencode(form)
+            headers["Content-Type"] = ctype or "application/x-www-form-urlencoded"
+        if origin:
+            headers["Origin"] = f"{origin}:{self.port}" if origin.startswith("http") else origin
+        try:
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            return resp.status, resp.getheader("Location") or "", resp.read().decode("utf-8", "replace")
+        finally:
+            conn.close()
+
+    def tickets(self) -> list[str]:
+        return sorted(os.listdir(os.path.join(self.root, "tickets")))
+
+    def form(self, **over) -> dict:
+        values = {"ui": "1", "title": "Add a rollup row",
+                  "why": "The deck hides a collapse.",
+                  "criteria": "the row shows a cause\nthe row shows a next step",
+                  "must_not_break": "the existing rollup stays",
+                  "allowed": "factory/web/screens.py"}
+        values.update(over)
+        return values
+
+    # -- the form --------------------------------------------------------
+    def test_the_form_says_what_it_would_name_the_file(self) -> None:
+        code, _, body = self.call("/intake")
+        self.assertEqual(code, 200)
+        self.assertIn("Open a ticket", body)
+        for field in ("title", "why", "criteria", "must_not_break", "allowed"):
+            self.assertIn(f'name="{field}"', body)
+        self.assertIn("tickets/ticket-10-", body.replace("<code>", "").replace("</code>", ""))
+
+    def test_a_write_without_an_origin_is_refused(self) -> None:
+        code, _, _ = self.call("/intake", "POST", self.form(), origin="")
+        self.assertEqual(code, 403)
+
+    def test_a_cross_origin_write_is_refused(self) -> None:
+        code, _, _ = self.call("/intake", "POST", self.form(), origin="http://evil.example")
+        self.assertEqual(code, 403)
+
+    def test_a_form_post_needs_the_marker_field(self) -> None:
+        code, _, _ = self.call("/intake", "POST", self.form(ui=""))
+        self.assertEqual(code, 403)
+
+    def test_a_json_body_is_not_a_form(self) -> None:
+        code, _, _ = self.call("/intake", "POST", self.form(),
+                               ctype="application/json")
+        self.assertEqual(code, 400)
+
+    # -- the gate's rule -------------------------------------------------
+    def test_a_ticket_with_no_criterion_is_refused_and_nothing_is_written(self) -> None:
+        before = self.tickets()
+        code, _, body = self.call("/intake", "POST", self.form(criteria=""))
+        self.assertEqual(code, 400)
+        self.assertIn("criterion", body)
+        self.assertEqual(self.tickets(), before)
+        # the person's typing survives the refusal
+        self.assertIn('value="Add a rollup row"', body)
+
+    def test_a_ticket_missing_what_why_is_refused(self) -> None:
+        code, _, body = self.call("/intake", "POST", self.form(why=""))
+        self.assertEqual(code, 400)
+        self.assertEqual(self.tickets(), ["ticket-09-existing.md"])
+
+    def test_the_form_is_stricter_than_the_gate_and_both_say_why(self) -> None:
+        from factory.runner.runner import ticket_problems as gate
+        heading_only = "# t\n\n## Acceptance criteria\n\n## Must not break\n- x\n"
+        self.assertEqual(gate(heading_only), [], "the gate only looks for headings")
+        self.assertTrue(policyedit.ticket_problems(heading_only),
+                        "the form has to refuse what the gate would only discover later")
+
+    # -- staging and applying --------------------------------------------
+    def test_the_preview_stages_without_writing(self) -> None:
+        code, _, body = self.call("/intake", "POST", self.form(title="Stage only"))
+        self.assertEqual(code, 200)
+        self.assertIn("This would pass gate 0", body)
+        self.assertIn('name="token"', body)
+        self.assertEqual(self.tickets(), ["ticket-09-existing.md"])
+
+    def test_apply_writes_the_file_and_audits_it(self) -> None:
+        _, _, body = self.call("/intake", "POST", self.form(title="Write me"))
+        token = re.search(r'name="token" value="([0-9a-f]+)"', body).group(1)
+        markdown = re.search(r"<pre[^>]*>(.*?)</pre>", body, re.S).group(1)
+        code, where, _ = self.call("/intake/apply", "POST", {"ui": "1", "token": token})
+        self.assertEqual(code, 303)
+        name = "ticket-10-write-me.md"
+        self.assertEqual(where, f"/tickets?opened={name}")
+        path = os.path.join(self.root, "tickets", name)
+        self.assertTrue(os.path.isfile(path))
+        written = open(path, encoding="utf-8").read()
+        self.assertTrue(written.startswith("# Write me"))
+        self.assertIn("## Acceptance criteria", written)
+        self.assertIn("- [ ] the row shows a cause", written)
+        from factory.runner.runner import ticket_problems as gate
+        self.assertEqual(gate(written), [], "the gate must accept what the form wrote")
+        self.assertIn(markdown.splitlines()[0], written)
+        events = [e["event"] for e in policyedit.audit(self.root)]
+        self.assertIn("ticket.create", events)
+
+    def test_a_token_is_good_for_exactly_one_write(self) -> None:
+        _, _, body = self.call("/intake", "POST", self.form(title="Once only"))
+        token = re.search(r'name="token" value="([0-9a-f]+)"', body).group(1)
+        self.assertEqual(self.call("/intake/apply", "POST",
+                                   {"ui": "1", "token": token})[0], 303)
+        self.assertEqual(self.call("/intake/apply", "POST",
+                                   {"ui": "1", "token": token})[0], 400)
+
+    def test_the_number_follows_what_is_on_disk(self) -> None:
+        _, _, first = self.call("/intake", "POST", self.form(title="First free"))
+        token = re.search(r'name="token" value="([0-9a-f]+)"', first).group(1)
+        self.call("/intake/apply", "POST", {"ui": "1", "token": token})
+        _, _, second = self.call("/intake", "POST", self.form(title="Second free"))
+        self.assertIn("tickets/ticket-11-second-free.md", second)
+        self.assertIsNone(re.search(r'ticket-12-second-free', second))
+
+    def test_a_title_cannot_escape_the_ticket_directory(self) -> None:
+        code, _, body = self.call("/intake", "POST",
+                                  self.form(title="../../etc/passwd"))
+        self.assertEqual(code, 200)
+        self.assertIn("tickets/ticket-", body)
+        self.assertNotIn("tickets/../../", body)
+        self.assertEqual(self.tickets(), ["ticket-09-existing.md"])
+
+    def test_an_existing_ticket_can_be_edited_with_a_diff_and_a_backup(self) -> None:
+        name = "ticket-09-existing.md"
+        path = os.path.join(self.root, "tickets", name)
+        before = open(path, encoding="utf-8").read()
+        text = before.replace("- [ ] old", "- [ ] new, and checkable")
+        staged = policyedit.stage(self.root, f"tickets/{name}", text)
+        self.assertFalse(staged["creating"])
+        self.assertIn("ticket-09-existing.md (on disk)", staged["diff"])
+        done = policyedit.apply(self.root, staged["token"])
+        self.assertFalse(done["created"])
+        self.assertTrue(done["backup"])
+        self.assertEqual(open(path, encoding="utf-8").read(), text)
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "evidence", "ui",
+                                                    "backups", done["backup"])))
+        policyedit.revert(self.root, done["backup"])
+        self.assertEqual(open(path, encoding="utf-8").read(), before)
+
+    def test_the_editor_refuses_a_path_outside_the_whitelist(self) -> None:
+        for name in ("../outside.md", "/etc/passwd", "factory/runner/runner.py",
+                     "tickets/nested/ticket-01-x.md", "tickets/notes.txt"):
+            with self.subTest(name=name):
+                with self.assertRaises(policyedit.PolicyError):
+                    policyedit.stage(self.root, name, "# x\n")
+
+    def test_the_screen_is_in_the_registry(self) -> None:
+        self.assertIn("intake", registry.slugs())
+        self.assertIn("intake", app.SERVED_SCREENS)
+
+
 class StopReasonTests(unittest.TestCase):
     """The rollup is a reading of evidence, so the tests are about what it
     refuses to do: invent a cause, hide a stop it cannot explain, or grade a
@@ -903,9 +1104,9 @@ class ServerTests(unittest.TestCase):
             conn.close()
 
     def test_every_screen_is_served(self) -> None:
-        for path in ("/", "/deck", "/runs", "/tickets", "/gates", "/policy", "/access",
-                     "/models", "/library", "/monitor", "/evals", "/review", "/evidence",
-                     "/security", "/setup", "/jobs"):
+        for path in ("/", "/deck", "/map", "/runs", "/tickets", "/gates", "/policy",
+                     "/access", "/intake", "/models", "/library", "/monitor", "/evals",
+                     "/review", "/evidence", "/security", "/setup", "/jobs"):
             with self.subTest(path=path):
                 code, ctype, _ = self.call(path)
                 self.assertEqual(code, 200)
