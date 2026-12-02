@@ -17,15 +17,13 @@ from .fmt import ago, count
 def _step(number: str, title: str, state: tuple[str, str], detail: str,
           action: str = "", command: str = "") -> str:
     kind, text = state
-    cmd = (f'<div class="dim mono" style="font-size:10.5px;margin-top:5px">{esc(command)}</div>'
-           if command else "")
-    return (f'<div style="display:grid;grid-template-columns:38px 1fr auto;gap:12px;'
-            f'align-items:start;padding:12px;border-bottom:1px solid var(--rule)">'
-            f'<div class="dim" style="font-size:11px;letter-spacing:.1em">{esc(number)}</div>'
-            f'<div><div style="font-size:12px">{esc(title)}</div>'
-            f'<div class="muted" style="font-size:11px;margin-top:3px">{detail}</div>{cmd}</div>'
-            f'<div style="display:flex;gap:10px;align-items:center">{tag(text, kind)}{action}</div>'
-            f'</div>')
+    cmd = f'<code class="cmd">{esc(command)}</code>' if command else ""
+    return (f'<div class="step">'
+            f'<span class="n">{esc(number)}</span>'
+            f'<div class="s-body"><b>{esc(title)}</b>'
+            f'<p>{detail}</p>{cmd}</div>'
+            f'<div class="s-act">{tag(text, kind)}{action}</div>'
+            f"</div>")
 
 
 def setup(root: str = ".") -> str:
@@ -76,40 +74,40 @@ def setup(root: str = ".") -> str:
     ]
 
     body = [
-        head("14", "Setup",
+        head("Setup",
              "Nine steps from a clone to a working loop. Each state below was checked on this "
              "request — a tick with no reason behind it would be decoration.",
              action=button("Doctor", "doctor", kind="primary")),
-        panel("", strip([
+        strip([
             metric("ready profiles", f"{len(ready)}/{len(info['profiles'])}", "agent + forge + policy",
                    "ok" if ready else "warn"),
             metric("forge token", "set" if token_set else "absent", "GH_TOKEN / GITHUB_TOKEN",
                    "ok" if token_set else "warn"),
             metric("workflows", str(len(workflows)), ".github/workflows", ""),
             metric("repo", info["repo"], f"owner {info['owner']}", ""),
-        ]), flush=True),
+        ]),
         '<div class="grid g-21" style="margin-top:14px">',
-        panel("Checklist", "".join(steps), idx="14.1", flush=True),
+        panel("Checklist", "".join(steps), flush=True),
         '<div class="grid" style="gap:14px">',
         panel("Environment", table(
             [("name", ""), ("state", "")],
             [row(cell(e["name"], "mono"),
                  raw(tag("set", "ok") if e["set"] else tag("absent", "plain")))
-             for e in env], empty="no environment variables inspected"), idx="14.2", flush=True,
+             for e in env], empty="no environment variables inspected"), flush=True,
             foot="names only — the UI never reads a value"),
         panel("Profiles", table(
             [("profile", ""), ("agent", ""), ("problems", "num")],
             [row(cell(p.get("name", "?"), "mono"), cell(p.get("agent", "—")),
                  num(str(len(p.get("problems") or []))
                      if not p.get("ok") else "0"))
-             for p in info["profiles"]], empty="no profiles in deploy/profiles"), idx="14.3", flush=True),
+             for p in info["profiles"]], empty="no profiles in deploy/profiles"), flush=True),
         panel("Recent jobs", table(
             [("job", ""), ("when", ""), ("exit", "num")],
             [row(raw(a(f"/jobs/{j['id']}", j.get("name", "?")), "mono"),
                  cell(ago(time.strftime('%Y-%m-%dT%H:%M:%S+00:00',
                                         time.gmtime(j.get("ended") or j.get("started") or 0))), "dim"),
                  cell(str(j.get("rc")) if j.get("rc") is not None else "—"))
-             for j in jobs.recent(root, 6)], empty="nothing yet"), idx="14.4", flush=True),
+             for j in jobs.recent(root, 6)], empty="nothing yet"), flush=True),
         "</div></div>",
     ]
     return "".join(body)
@@ -121,17 +119,16 @@ def jobs_page(root: str = ".", job_id: str = "") -> str | None:
         if job is None:
             return None
         body = [
-            head("15", job.get("name", "job"),
+            head(job.get("name", "job"),
                  f'{job["id"]} · exit {job.get("rc")} · {job.get("status")}',
                  action=a("/jobs", "← all jobs")),
-            panel("Command", pre("$ " + " ".join(job.get("argv") or []), max_height="80px"), idx="15.1"),
+            panel("Command", pre("$ " + " ".join(job.get("argv") or []), max_height="80px")),
             panel("Output", f'<div class="body"><pre id="job-log" data-job-id="{esc(job["id"])}">'
-                            f'{esc(job.get("log_text", ""))}</pre></div>', idx="15.2",
+                            f'{esc(job.get("log_text", ""))}</pre></div>',
                   meta=job.get("status", "")),
             panel("Audit", pre("\n".join(
                 f'{e.get("ts", "")}  {e.get("event", "")}  {e.get("job", "")}  rc={e.get("rc", "—")}'
-                for e in jobs.read_audit(root, 200) if e.get("job") == job["id"]) or "no audit lines"),
-                idx="15.3"),
+                for e in jobs.read_audit(root, 200) if e.get("job") == job["id"]) or "no audit lines")),
         ]
         return "".join(body)
 
@@ -150,18 +147,18 @@ def jobs_page(root: str = ".", job_id: str = "") -> str | None:
                      cell(esc(s.why), "muted"))
                  for s in jobs.SPECS]
     body = [
-        head("15", "Job log",
+        head("Job log",
              "Every button in this UI is a name in one registry, with a fixed argv and an audit "
              "line. There is no free-form command anywhere behind this surface."),
         panel("Recent jobs", table(
             [("job", ""), ("state", ""), ("exit", "num"), ("took", "num"), ("argv", "")],
-            rows, empty="nothing has been run from this UI yet"), idx="15.1", flush=True),
+            rows, empty="nothing has been run from this UI yet"), flush=True),
         panel("The registry", table(
             [("name", ""), ("what it does", ""), ("writes", ""), ("why it exists", "")],
-            spec_rows), idx="15.2", flush=True,
+            spec_rows), flush=True,
             foot="parameters are validated against whitelists read from disk (profiles, run ids)"),
         panel("Audit trail", pre("\n".join(
             f'{e.get("ts", "")}  {e.get("event", "")}  {e.get("name") or e.get("file") or ""}  '
-            f'rc={e.get("rc", "—")}' for e in audit[:40]) or "no audit lines"), idx="15.3"),
+            f'rc={e.get("rc", "—")}' for e in audit[:40]) or "no audit lines")),
     ]
     return "".join(body)

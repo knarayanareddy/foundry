@@ -25,3 +25,6 @@ evidence/report.html
 evidence/ui/
 evidence/final/status.html
 evidence/final/runs.html
+
+# research scratch (third-party product screenshots, not ours to ship)
+image-search/

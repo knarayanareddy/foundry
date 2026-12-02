@@ -4,8 +4,9 @@ from __future__ import annotations
 import os
 
 from . import data, markdown
-from .components import (a, bars, button, cell, doc, empty, esc, head, kv, metric,
-                         num, panel, pre, raw, row, strip, table, tag)
+from .components import (a, bars, button, cell, doc, empty, esc, head, kv,
+                         main_cell, metric, num, panel, pre, raw, row, strip,
+                         table, tabs, tag)
 from .fmt import ago, chain_tag, count, money, pct
 
 
@@ -26,17 +27,16 @@ def access(root: str = ".") -> str:
             cell(", ".join(sorted({r.get("stage", "?") for r in roles})) or "—", "dim mono"),
         ))
     body = [
-        head("06", "Access",
+        head("Access",
              "Who may ask the factory for work, and what an agent is allowed to be. "
              "The owner is an admin because ownership is not something a file can grant."),
         '<div class="grid g-12" style="margin-top:14px">',
         '<div class="grid" style="gap:14px">',
         panel("Members", table([("handle", ""), ("role", ""), ("", "")], member_rows,
-                               empty="no members — add a handle to factory/authz/roles.json"),
-              idx="06.1", flush=True,
+                               empty="no members — add a handle to factory/authz/roles.json"), flush=True,
               foot=f"owner_is_admin: {info['owner_is_admin']}"),
         panel("Teams", table([("team", ""), ("roles", "num"), ("role names", ""), ("stages", "")],
-                             team_rows, empty="no teams"), idx="06.2", flush=True),
+                             team_rows, empty="no teams"), flush=True),
         "</div>",
         '<div class="grid" style="gap:14px">',
         panel("The rule", (
@@ -44,7 +44,7 @@ def access(root: str = ".") -> str:
             "An agent holds no credentials (R-005). It acts through the runner, on a branch, "
             "under a policy directory. Access here is not a login screen — it is the list of "
             "humans who can authorise work, and the team shapes an agent may be asked to run in."
-            "</div>"), idx="06.3"),
+            "</div>")),
         panel("OIDC", (
             f'<div class="body">' +
             ("".join(f'<div class="row" style="justify-content:space-between;padding:4px 0;'
@@ -53,11 +53,11 @@ def access(root: str = ".") -> str:
              or empty("no OIDC environment present")) +
             '<div class="hint" style="margin-top:8px">Absent is not broken: the factory runs '
             'against a local forge without federation. It is simply unproven until a token exists.</div>'
-            "</div>"), idx="06.4"),
+            "</div>")),
         panel("Governance files", (
             '<div class="body">' + "".join(
                 f'<div style="padding:3px 0" class="mono dim">{esc(p)}</div>'
-                for p in info["protected_files"]) + "</div>"), idx="06.5"),
+                for p in info["protected_files"]) + "</div>")),
         "</div></div>",
     ]
     return "".join(body)
@@ -81,70 +81,79 @@ def models(root: str = ".") -> str:
     bar_items = [(name, tokens, f"{tokens:,}") for name, tokens in stage_items]
 
     body = [
-        head("07", "Models & cost",
+        head("Models & cost",
              "Routing is data, not code: a stage points at a model, with at most one fallback. "
              "Dollars are reported as measured when a rate exists and labelled estimated when it is derived."),
-        panel("", strip([
+        strip([
             metric("measured spend", money(info["spend"]), "from run state", ""),
             metric("estimated", money(info["estimated"]), "rate × tokens", "warn" if info["estimated"] else ""),
             metric("stages routed", str(len(info["routes"])), "rows in routes.json", ""),
             metric("models priced", str(len(rate_rows)), "rows in rates.json", ""),
-        ]), flush=True),
+        ]),
         '<div class="grid g2" style="margin-top:14px">',
         panel("Stage → model", table([("stage", ""), ("model", ""), ("fallback", "")],
-                                     route_rows, empty="no routes.json — single-model behaviour"),
-              idx="07.1", flush=True, foot=esc(info["notes"][:180])),
+                                     route_rows, empty="no routes.json — single-model behaviour"), flush=True, foot=esc(info["notes"][:180])),
         panel("Rates", table([("model", ""), ("in / Mtok", "num"), ("out / Mtok", "num")],
-                             rate_rows, empty="no rates — every cost is estimated"), idx="07.2", flush=True),
+                             rate_rows, empty="no rates — every cost is estimated"), flush=True),
         "</div>",
         '<div class="grid g2" style="margin-top:14px">',
         panel("Tokens by stage", f'<div class="body">{bars(bar_items)}</div>' if bar_items
-              else empty("no per-stage budget recorded in run state"), idx="07.3"),
+              else empty("no per-stage budget recorded in run state")),
         panel("Why the split matters", (
             '<div class="body muted" style="line-height:1.75;font-size:11.5px">'
             "A cost with no calibration is a guess wearing a dollar sign. The runner records "
             "tokens per stage; a rate turns them into money. When a rate is missing the page says "
             "<em>estimated</em>, and the board's per-done-run figure inherits that label. "
-            "Nothing here rounds a guess up into a fact.</div>"), idx="07.4"),
+            "Nothing here rounds a guess up into a fact.</div>")),
         "</div>",
     ]
     return "".join(body)
 
 
 # ── 08 library ─────────────────────────────────────────────────────────
-def library(root: str = ".", slug: str = "") -> str:
+def library(root: str = ".", slug: str = "", tab: str = "rules") -> str:
+    """The written law, as three tabs rather than three columns: rules, playbooks
+    and gate contracts are different kinds of document and are read one at a time."""
     lib = data.library(root)
     if slug:
         item = next((x for x in lib["all"] if x["slug"] == slug), None)
         if item is None:
             return None
-        back = a("/library", "← library")
-        body = [head("08", item["title"], f'{item["kind"]} · {item["name"]} · {item["lines"]} lines',
-                     action=back),
-                panel(item["name"], doc(markdown.render(item["text"])), idx="08.1"),
-                panel("Raw", pre(item["text"]), idx="08.2")]
+        body = [head(item["title"], f'{item["kind"]} · {item["name"]} · {item["lines"]} lines',
+                     crumb=f'<a href="/library">Rules &amp; playbooks</a> / {esc(item["name"])}',
+                     action=a("/library", "← All documents", cls="btn")),
+                panel(item["name"], doc(markdown.render(item["text"]))),
+                panel("Raw source", pre(item["text"]))]
         return "".join(body)
 
-    def listing(items: list[dict], title: str, idx: str, note: str) -> str:
-        rows = [row(raw(a(f"/library/{i['slug']}", i["name"]), "mono"),
-                    cell(i["title"], "muted"),
-                    num(i["lines"]))
-                for i in items]
-        return panel(title, table([("file", ""), ("title", ""), ("lines", "num")], rows,
-                                  empty="nothing here"), idx=idx, flush=True, foot=note)
+    sets = (
+        ("rules", f'Rules <span class="badge">{len(lib["rules"])}</span>', lib["rules"],
+         "R-00x · each one exists because a failure taught it"),
+        ("playbooks", f'Playbooks <span class="badge">{len(lib["playbooks"])}</span>', lib["playbooks"],
+         "handed to the agent per stage"),
+        ("gates", f'Gate contracts <span class="badge">{len(lib["gates"])}</span>', lib["gates"],
+         "the markdown always wins over the code"),
+    )
+    active = tab if tab in {k for k, *_ in sets} else "rules"
+    tabbar = tabs([(label, f"/library?tab={key}", key) for key, label, _items, _note in sets], active)
+    _key, _label, items, note = next(x for x in sets if x[0] == active)
 
+    rows = [row(main_cell(i["name"], i["title"], href=f"/library/{i['slug']}"),
+                num(i["lines"]),
+                cell("", ""))
+            for i in items]
     body = [
-        head("08", "Rules & playbooks",
+        head("Rules & playbooks",
              "The written law: numbered rules that constrain the loop, playbooks the agent is "
-             "handed per stage, and the gate contracts it is judged against. Read them in place."),
-        '<div class="grid g3" style="margin-top:14px">',
-        listing(lib["rules"], f"Rules ({len(lib['rules'])})", "08.1",
-                "R-00x · each one exists because a failure taught it"),
-        listing(lib["playbooks"], f"Playbooks ({len(lib['playbooks'])})", "08.2",
-                "handed to the agent per stage"),
-        listing(lib["gates"], f"Gate contracts ({len(lib['gates'])})", "08.3",
-                "the markdown always wins over the code"),
-        "</div>",
+             "handed per stage, and the gate contracts it is judged against. Read them in place.",
+             crumb="Govern / Rules & playbooks", tabbar=tabbar),
+        panel("", table([("document", ""), ("lines", "num")], rows,
+                        empty="nothing in this set"), flush=True, foot=note),
+        panel("Why these are tabs and not a tree",
+              '<div class="body muted" style="line-height:1.75;max-width:86ch">'
+              "Each document is short and is cited by identifier — R-005, the build playbook, the "
+              "quality gate. Three tabs beat a navigation tree for a set this small, and the count "
+              "on each tab is the honest size of the set.</div>"),
     ]
     return "".join(body)
 
@@ -165,25 +174,24 @@ def monitor(root: str = ".") -> str:
     passed = sum(1 for c in (latest or {}).get("checks", []) or [] if c.get("ok"))
     total = len((latest or {}).get("checks", []) or [])
     body = [
-        head("09", "Monitoring",
+        head("Monitoring",
              "Synthetic checks against the product surface. A monitor that has never run is not "
              "evidence of health — so the empty state says so.",
              action=button("Run monitors", "monitor", kind="primary")),
-        panel("", strip([
+        strip([
             metric("runs recorded", str(info["count"]), "evidence/monitoring/", ""),
             metric("latest", (latest or {}).get("_file", "—")[:22],
                    (latest or {}).get("mode", ""), ""),
             metric("checks", f"{passed}/{total}" if total else "—", "passed",
                    "ok" if total and passed == total else ("warn" if total else "")),
-        ]), flush=True),
+        ]),
         '<div class="grid g-21" style="margin-top:14px">',
         panel("Latest checks", table([("check", ""), ("state", ""), ("ms", "num"), ("detail", "")],
-                                     check_rows, empty="no checks in the latest artifact"),
-              idx="09.1", flush=True),
+                                     check_rows, empty="no checks in the latest artifact"), flush=True),
         panel("Artifacts", table(
             [("file", ""), ("mode", "")],
             [row(cell(r.get("_file", "?"), "mono dim"), cell(r.get("mode", "—")))
-             for r in runs] or [], empty="nothing recorded"), idx="09.2", flush=True),
+             for r in runs] or [], empty="nothing recorded"), flush=True),
         "</div>",
     ]
     return "".join(body)

@@ -6,12 +6,14 @@ missing says so. No screen invents a "healthy" it cannot prove.
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 
 from . import data, jobs, markdown, policyedit
-from .components import (a, button, cell, doc, empty, esc, head, kv, metric,
-                         num, panel, pre, raw, row, split_bar, strip, table, tag,
+from .components import (a, button, cell, doc, empty, esc, head, kv, kvlist,
+                         main_cell, metric, num, panel, pre, raw, row,
+                         segmented, split_bar, strip, table, tabs, tag, toolbar,
                          trace)
 
 
@@ -19,6 +21,30 @@ from .fmt import ago, chain_tag, count, money, outcome_tag, pct, secs
 
 
 # ── 01 deck ────────────────────────────────────────────────────────────
+def broken_ledgers(chain: dict) -> list[dict]:
+    """Chains that exist and do not verify. A run with no ledger at all is a
+    legacy fixture, not a broken chain, and the two are never added together."""
+    return [c for c in chain["broken"] if c.get("has_ledger")]
+
+
+def _chain_kind(chain: dict) -> str:
+    if broken_ledgers(chain):
+        return "bad"
+    return "ok" if chain["verified"] == len(chain["chains"]) else "warn"
+
+
+def _chain_note(chain: dict) -> str:
+    broken = broken_ledgers(chain)
+    absent = len(chain["chains"]) - chain["verified"] - len(broken)
+    parts = []
+    if broken:
+        parts.append(f"{len(broken)} broken")
+    if absent:
+        parts.append(f"{absent} without a chain")
+    return " · ".join(parts) or "all verified"
+
+
+
 def deck(root: str = ".") -> str:
     m = data.machine(root)
     t = m["totals"]
@@ -33,10 +59,10 @@ def deck(root: str = ".") -> str:
                + " " + button("Score evals", "evals") + " " + button("Review branch", "review"))
 
     body = [
-        head("01", "Deck", "Everything below is read from evidence on every request. "
+        head("Overview", "Everything below is read from evidence on every request. "
                            "Nothing here is a cached summary, and nothing is a promise.",
              action=actions),
-        panel("", strip([
+        strip([
             metric("runs on disk", count(m["available"]), f"{len(m['skipped'])} unreadable", ""),
             metric("done", count(t["done"]), "agent-done", "ok"),
             metric("needs a human", count(t["needs_help"]), "agent-needs-help",
@@ -47,9 +73,8 @@ def deck(root: str = ".") -> str:
             metric("per done run", money(t["cost_per_done_run_usd"]), "agent-done only", ""),
             metric("tokens", count(t["tokens"]), "charged, reported", ""),
             metric("chains", f"{chain['verified']}/{len(chain['chains'])}",
-                   "verified" if not chain["broken"] else f"{len(chain['broken'])} broken",
-                   "ok" if not chain["broken"] else "bad"),
-        ]), flush=True),
+                   _chain_note(chain), _chain_kind(chain)),
+        ]),
         '<div class="grid g-21" style="margin-top:14px">',
     ]
 
@@ -67,7 +92,7 @@ def deck(root: str = ".") -> str:
         [("run", ""), ("outcome", ""), ("tokens", "num"), ("cost", "num"),
          ("chain", ""), ("ended", "")], run_rows,
         empty="no runs — press Simulate, or `make simulate`"), flush=True,
-        meta=f"{m['available']} on disk", idx="01.1"))
+        meta=f"{m['available']} on disk"))
 
     flow = split_bar([
         ("done", t["done"], "#2f6a66"),
@@ -88,33 +113,29 @@ def deck(root: str = ".") -> str:
         + (f'<div class="body">{"".join(case_rows) and table([("case",""),("result",""),("tokens","num"),("cost","num")], case_rows)}</div>'
            if cases else empty("no cases found", "evals/cases/"))
         + f'<div class="foot">{"baseline drift: " + esc("; ".join(ev["drift"])) if ev.get("drift") else "no baseline drift"}'
-          f' · <a href="/evals">all cases</a></div>'), idx="01.2"))
+          f' · <a href="/evals">all cases</a></div>')))
     body.append("</div>")
 
     body.append('<div class="grid g3" style="margin-top:14px">')
-    body.append(panel("Readiness", (
-        f'<div class="body">' + "".join(
-            f'<div class="row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--rule)">'
-            f'<span class="muted">{esc(label)}</span>'
-            f'<span>{tag(state, kind)}</span></div>'
-            for label, state, kind in (
-                ("profiles ready", f"{len(ready)}/{len(setup['profiles'])}",
-                 "ok" if ready and len(ready) == len(setup["profiles"]) else "warn"),
-                ("gh on PATH", "yes" if setup["gh"] else "no", "ok" if setup["gh"] else "bad"),
-                ("forge token", "set" if setup["forge_token"] else "missing",
-                 "ok" if setup["forge_token"] else "warn"),
-                ("agent cli", next((c["name"] for c in setup["cli_agents"] if c["path"]), "none"), 
-                 "ok" if any(c["path"] for c in setup["cli_agents"]) else "warn"),
-                ("quality gate file", "present" if setup["gate_file"] else "missing",
-                 "ok" if setup["gate_file"] else "bad"),
-            )) + '</div>'
-        + f'<div class="foot"><a href="/setup">setup →</a> · preflight is a job</div>'), idx="01.3"))
+    readiness = [
+        ("profiles ready", f"{len(ready)}/{len(setup['profiles'])}",
+         "ok" if ready and len(ready) == len(setup["profiles"]) else "warn"),
+        ("gh on PATH", "yes" if setup["gh"] else "no", "ok" if setup["gh"] else "bad"),
+        ("forge token", "set" if setup["forge_token"] else "missing",
+         "ok" if setup["forge_token"] else "warn"),
+        ("agent cli", next((c["name"] for c in setup["cli_agents"] if c["path"]), "none"),
+         "ok" if any(c["path"] for c in setup["cli_agents"]) else "warn"),
+        ("quality gate file", "present" if setup["gate_file"] else "missing",
+         "ok" if setup["gate_file"] else "bad"),
+    ]
+    body.append(panel("Readiness", kvlist(
+        [(label, tag(value, kind)) for label, value, kind in readiness]),
+        foot='<a href="/setup">setup →</a> · preflight is a job'))
     body.append(panel("Pipeline", (
         f'<div class="body">{flow}<div class="legend" style="margin-top:10px">'
         f'<span>gate pass <b class="{"" if t["gate_pass_rate"] is None else "value-ok"}">{pct(t["gate_pass_rate"])}</b></span>'
         f'<span>{len(m["board"]["skipped"])} unreadable run dir(s)</span></div></div>'
-        f'<div class="foot">{esc("; ".join(m["board"]["skipped"][:2]) or "every run directory is readable")}</div>'),
-        idx="01.4"))
+        f'<div class="foot">{esc("; ".join(m["board"]["skipped"][:2]) or "every run directory is readable")}</div>')))
     body.append(panel("Job activity", (
         table([("job", ""), ("when", ""), ("exit", "num")],
               [row(raw(a(f"/jobs/{j['id']}", j.get("name", "?")), "mono"),
@@ -123,18 +144,18 @@ def deck(root: str = ".") -> str:
                    cell(str(j.get("rc")) if j.get("rc") is not None else "—"))
                for j in job_list],
               empty="nothing run from this UI yet")
-        + '<div class="foot"><a href="/jobs">job log →</a></div>'), idx="01.5"))
+        + '<div class="foot"><a href="/jobs">job log →</a></div>')))
     body.append("</div>")
 
     body.append('<div class="grid g2" style="margin-top:14px">')
-    body.append(panel("Latest ledger lines", (
-        '<div class="body">' + ("".join(
-            f'<div class="row" style="gap:10px;padding:3px 0;font-size:11px">'
-            f'<span class="dim nowrap">{esc((e["ts"] or "")[11:19])}</span>'
-            f'<span class="nowrap">{esc(e["kind"])}{"·" + esc(e["stage"]) if e["stage"] else ""}</span>'
-            f'<span class="muted nowrap">{esc(e["run_id"])}</span>'
-            f'<span class="dim">{esc(e["outcome"])}</span></div>'
-            for e in recent) or empty("no ledger entries yet")) + '</div>'), idx="01.6"))
+    body.append(panel("Latest ledger lines", table(
+        [("time", ""), ("kind", ""), ("run", ""), ("outcome", "")],
+        [row(cell(esc((e["ts"] or "")[11:19]), "dim nowrap mono"),
+             cell(esc(e["kind"]) + ("·" + esc(e["stage"]) if e["stage"] else ""), "nowrap"),
+             cell(esc(e["run_id"]), "muted mono nowrap"),
+             cell(esc(e["outcome"]), "dim"))
+         for e in recent], empty="no ledger entries yet"), flush=True,
+        foot='<a href="/evidence">every chain →</a>'))
     body.append(panel("What this UI will not do", (
         '<div class="body muted" style="font-size:11.5px;line-height:1.7">'
         "It will not merge, push, or close a ticket. It will not delete evidence. "
@@ -142,23 +163,57 @@ def deck(root: str = ".") -> str:
         "with a backup and an audit line. And it will not run anything that is not a named "
         "job in the registry; there is no shell behind any button."
         f'<div style="margin-top:10px"><a href="/jobs">see the registry →</a></div>'
-        "</div>"), idx="01.7"))
+        "</div>")))
     body.append("</div>")
     return "".join(body)
 
 
 # ── 02 runs ────────────────────────────────────────────────────────────
-def runs(root: str = ".", query: str = "") -> str:
+def runs(root: str = ".", query: str = "", tab: str = "all") -> str:
+    """The run list. A tab row narrows the set (the pattern Databricks uses for
+    Jobs | Runs and PagerDuty for Mine | My Teams | All); the search box refines
+    whatever is left. Tabs change the view, the box narrows it."""
     board = data.runs(root)
-    rows = []
+    t = board["totals"]
     q = query.lower().strip()
+
+    def matches_tab(r: dict) -> bool:
+        if tab == "done":
+            return r["outcome"] == "agent-done"
+        if tab == "help":
+            return r["outcome"] == "agent-needs-help"
+        if tab == "nochain":
+            return r["ledger"] != "ok"
+        return True
+
+    counts = {
+        "all": board["available"],
+        "done": t["done"],
+        "help": t["needs_help"],
+        "nochain": sum(1 for r in board["runs"] if r["ledger"] != "ok"),
+    }
+    tabbar = tabs([
+        (f'All runs <span class="badge">{counts["all"]}</span>',
+         "/runs?tab=all", "all"),
+        (f'Agent-done <span class="badge">{counts["done"]}</span>',
+         "/runs?tab=done", "done"),
+        (f'Needs a human <span class="badge">{counts["help"]}</span>',
+         "/runs?tab=help", "help"),
+        (f'No chain <span class="badge">{counts["nochain"]}</span>',
+         "/runs?tab=nochain", "nochain"),
+    ], tab)
+
+    rows = []
     for r in board["runs"]:
+        if not matches_tab(r):
+            continue
         haystack = f"{r['run_id']} {r['ticket']} {r['outcome']}".lower()
         if q and q not in haystack:
             continue
         rows.append(row(
-            raw(a(f"/runs/{r['run_id']}", r["run_id"]), "mono"),
-            cell(str(r["ticket"]) if r["ticket"] is not None else "—"),
+            main_cell(r["run_id"],
+                      f"ticket #{r['ticket']}" if r["ticket"] is not None else "no ticket",
+                      href=f"/runs/{r['run_id']}"),
             raw(outcome_tag(r["outcome"])),
             num(r["rounds"]),
             num(count(r["tokens"])),
@@ -166,26 +221,39 @@ def runs(root: str = ".", query: str = "") -> str:
             raw(chain_tag(r["ledger"])),
             cell(ago(r["started"]), "dim nowrap"),
         ))
-    t = board["totals"]
-    filter_form = (
-        '<form method="get" action="/runs" class="row" style="margin:0">'
-        f'<input type="search" name="q" value="{esc(query)}" placeholder="filter by run id, ticket or outcome" class="grow">'
-        '<button class="btn" type="submit">Filter</button></form>')
+
+    search = (
+        '<form method="get" action="/runs" class="row" style="margin:0;flex:1">'
+        f'<input type="hidden" name="tab" value="{esc(tab)}">'
+        f'<input type="search" name="q" value="{esc(query)}" class="grow" '
+        'placeholder="Filter by run id, ticket or outcome…">'
+        '<button class="btn" type="submit">Filter</button>'
+        + (f'<a class="btn ghost" href="/runs?tab={esc(tab)}">Clear</a>' if query else "")
+        + "</form>")
+
     body = [
-        head("02", "Runs", f"{board['available']} run directories, {len(board['skipped'])} unreadable. "
-                           "Each row is verified before it is shown; a row that fails verification says so.",
-             action=button("Simulate", "simulate", kind="primary")),
-        panel("", f'<div class="body">{filter_form}</div>' + table(
-            [("run", ""), ("ticket", ""), ("outcome", ""), ("rounds", "num"),
-             ("tokens", "num"), ("cost", "num"), ("chain", ""), ("started", "")],
-            rows, empty="no runs match"), flush=True,
-            foot=f"done {t['done']} · needs help {t['needs_help']} · stuck {t['stuck']} · "
-                 f"{money(t['cost_usd'])} measured · {count(t['tokens'])} tokens"),
+        head("Runs",
+             f"{board['available']} run directories, {len(board['skipped'])} unreadable. Each row is "
+             "verified before it is shown; a row that fails verification says so.",
+             crumb="Observe / Runs",
+             action=button("Simulate", "simulate", kind="primary"),
+             tabbar=tabbar),
+        panel("", toolbar(search,
+                          f'<span class="meta">{len(rows)} of {counts[tab] if tab in counts else len(rows)}</span>')
+              + table(
+            [("run", ""), ("outcome", ""), ("rounds", "num"), ("tokens", "num"),
+             ("cost", "num"), ("chain", ""), ("started", "")],
+            rows, empty="no runs match this view"), flush=True,
+            foot=f"{len(rows)} shown · {money(t['cost_usd'])} measured · "
+                 f"{count(t['tokens'])} tokens · gate pass {pct(t['gate_pass_rate'])}"),
     ]
     return "".join(body)
 
 
-def run_detail(root: str, run_id: str) -> str | None:
+def run_detail(root: str, run_id: str, tab: str = "trace") -> str | None:
+    """One run. The header keeps the facts that decide whether to trust the page
+    (both chains), and the tabs separate the three ways of looking at it —
+    trace, artifacts, ledger — exactly as PagerDuty splits an incident."""
     detail = data.run_detail(root, run_id)
     if detail is None:
         return None
@@ -193,49 +261,93 @@ def run_detail(root: str, run_id: str) -> str | None:
     budget = s["budget"]
     integrity = s["integrity"]
     ledger_ok = detail["ledger_ok"]
-    body = [head("02", run_id, f"ticket #{s['ticket']} · {s['outcome']}",
-                 action=(button("Verify chain", "", kind="")
-                         + " " + a(f"/evidence/runs/{run_id}/ledger.jsonl", "raw ledger"))),
-            panel("", strip([
-                metric("tokens", count(budget["spent_tokens"]),
-                       f"limit {count(budget['limit_tokens'])}" if budget.get("limit_tokens") else "no limit"),
-                metric("cost", money(budget["cost_usd"]),
-                       "estimated" if budget.get("cost_usd_estimated") else "measured"),
-                metric("fix rounds", str(len([st for st in detail['steps'] if 'fix_round' in str(st.get('stage') or '')])) ),
-                metric("stages", count(len(s["stages"])), s["budget"].get("status", "")),
-                metric("duration", secs(s["duration_seconds"]), "wall clock"),
-                metric("journal", integrity["journal"], f"{integrity['journal_events']} events",
-                       "ok" if integrity["journal"] == "ok" else "bad"),
-                metric("ledger", integrity["ledger"], f"{integrity['ledger_entries']} entries",
-                       "ok" if ledger_ok else "bad"),
-            ]), flush=True)]
+    trace_n = len(detail["trace"])
+    art_n = len(detail["artifacts"])
+    led_n = len(detail["ledger_entries"])
+
+    tabbar = tabs([
+        (f'Trace <span class="badge">{trace_n}</span>', f"/runs/{run_id}?tab=trace", "trace"),
+        (f'Artifacts <span class="badge">{art_n}</span>', f"/runs/{run_id}?tab=artifacts", "artifacts"),
+        (f'Ledger <span class="badge">{led_n}</span>', f"/runs/{run_id}?tab=ledger", "ledger"),
+        ("Budget", f"/runs/{run_id}?tab=budget", "budget"),
+    ], tab)
+
+    body = [
+        head(run_id, f"ticket #{s['ticket']} · {s['outcome']} · {count(len(s['stages']))} stages",
+             crumb=f'<a href="/runs">Runs</a> / {esc(run_id)}',
+             action=(a(f"/evidence/runs/{run_id}/ledger.jsonl", "Raw ledger", cls="btn")
+                     + " " + button("Simulate again", "simulate", kind="primary")),
+             tabbar=tabbar),
+        strip([
+            metric("tokens", count(budget["spent_tokens"]),
+                   f"limit {count(budget['limit_tokens'])}" if budget.get("limit_tokens") else "no limit",
+                   "bad" if budget.get("status") == "exceeded" else ""),
+            metric("cost", money(budget["cost_usd"]),
+                   "estimated" if budget.get("cost_usd_estimated") else "measured"),
+            metric("fix rounds", str(len([st for st in detail['steps']
+                                          if 'fix_round' in str(st.get('stage') or '')]))),
+            metric("duration", secs(s["duration_seconds"]), "wall clock"),
+            metric("journal", integrity["journal"], f"{integrity['journal_events']} events",
+                   "ok" if integrity["journal"] == "ok" else "bad"),
+            metric("ledger", integrity["ledger"], f"{integrity['ledger_entries']} entries",
+                   "ok" if ledger_ok else "bad"),
+        ]),
+    ]
+
     if detail["ledger_problems"] or detail["journal_problems"]:
         body.append(panel("Integrity problems", pre(
-            "\n".join(detail["journal_problems"] + detail["ledger_problems"]), max_height="160px"),
-            idx="02.1"))
-    body.append('<div class="grid g-21" style="margin-top:14px">')
-    body.append(panel("Decision trace", f'<div class="body">{trace(detail["trace"])}</div>'
-                     if detail["trace"] else empty("journal is empty or absent"), idx="02.2",
-                     meta=f"{len(detail['trace'])} events"))
-    body.append('<div class="grid" style="gap:14px">')
-    budget_pairs = [
-        ("spent", count(budget["spent_tokens"])),
-        ("limit", count(budget["limit_tokens"]) if budget.get("limit_tokens") else "unlimited"),
-        ("cost", money(budget["cost_usd"])),
-        ("estimated", money(budget["cost_usd_estimated"])),
-        ("status", esc(budget.get("status", "—"))),
-    ]
-    body.append(panel("Budget", f'<div class="body">{kv(budget_pairs)}</div>', idx="02.3"))
-    body.append(panel("Artifacts", table(
-        [("file", ""), ("bytes", "num")],
-        [row(raw(a(f"/evidence/runs/{run_id}/{art['name']}", art["name"]), "mono"), num(count(art["bytes"])))
-         for art in detail["artifacts"]], empty="nothing on disk"), idx="02.4", flush=True))
-    body.append(panel("Ledger tail", pre(
-        "\n".join(f"{e.get('seq', '?'):>3}  {e.get('kind', '?'):<10} {e.get('outcome', '')}"
-                  for e in detail["ledger_entries"]) or "no ledger entries", max_height="220px"),
-        idx="02.5"))
-    body.append("</div></div>")
+            "\n".join(detail["journal_problems"] + detail["ledger_problems"]), max_height="160px")))
+
+    if tab == "artifacts":
+        body.append(panel(f"Artifacts on disk ({art_n})", table(
+            [("file", ""), ("bytes", "num")],
+            [row(raw(a(f"/evidence/runs/{run_id}/{art['name']}", art["name"]), "mono"),
+                 num(count(art["bytes"])))
+             for art in detail["artifacts"]], empty="nothing on disk"), flush=True,
+            foot=f"evidence/runs/{esc(run_id)}/ — served read-only from the evidence root"))
+    elif tab == "ledger":
+        body.append(panel("Ledger entries", pre(
+            "\n".join(f"{e.get('seq', '?'):>3}  {e.get('kind', '?'):<10} {e.get('outcome', '')}"
+                       for e in detail["ledger_entries"]) or "no ledger entries", max_height="520px"),
+            meta=f"{led_n} entries · head {esc(s.get('ledger_head', '')[:12])}" if s.get("ledger_head") else "",
+            action=a(f"/evidence/runs/{run_id}/ledger.jsonl", "raw", cls="btn sm")))
+    elif tab == "budget":
+        pairs = [
+            ("spent", count(budget["spent_tokens"])),
+            ("limit", count(budget["limit_tokens"]) if budget.get("limit_tokens") else "unlimited"),
+            ("cost", money(budget["cost_usd"])),
+            ("estimated", money(budget["cost_usd_estimated"])),
+            ("status", esc(budget.get("status", "—"))),
+        ]
+        body.append('<div class="grid g2">')
+        body.append(panel("Budget", kv(pairs)))
+        body.append(panel("Stages", "".join(
+            f'<div class="row" style="justify-content:space-between;padding:7px 0;'
+            f'border-bottom:1px solid var(--border)"><span class="mono">{esc(stage)}</span>'
+            f'<span class="dim">{esc(_stage_note(detail, stage))}</span></div>'
+            for stage in s["stages"]) or empty("no stages recorded")))
+        body.append("</div>")
+    else:
+        body.append('<div class="grid g-21">')
+        body.append(panel("Decision trace", f'<div class="body">{trace(detail["trace"])}</div>'
+                         if detail["trace"] else empty("journal is empty or absent"),
+                         meta=f"{trace_n} events"))
+        body.append(panel("Budget", kv([
+            ("spent", count(budget["spent_tokens"])),
+            ("limit", count(budget["limit_tokens"]) if budget.get("limit_tokens") else "unlimited"),
+            ("cost", money(budget["cost_usd"])),
+            ("status", esc(budget.get("status", "—"))),
+        ])))
+        body.append("</div>")
     return "".join(body)
+
+
+def _stage_note(detail: dict, stage: str) -> str:
+    """The outcome a stage ended on, if the trace recorded one."""
+    for step in reversed(detail["trace"]):
+        if str(step.get("stage") or "") == stage:
+            return str(step.get("detail") or step.get("kind") or "")
+    return ""
 
 
 # ── 03 tickets ─────────────────────────────────────────────────────────
@@ -248,7 +360,7 @@ def tickets(root: str = ".") -> str:
                 cell(ago(t["last_started"]), "dim nowrap"))
             for t in items]
     body = [
-        head("03", "Tickets",
+        head("Tickets",
              "Tickets observed in evidence. The live queue lives in the forge — this screen will "
              "not pretend to know a ticket it has never seen a run for."),
         panel("Observed tickets", table(
@@ -264,8 +376,8 @@ def tickets(root: str = ".") -> str:
             "<code>agent-running</code>, <code>agent-needs-help</code>), which only exists when "
             "a live token is present. With no token, this screen shows what the runs prove and "
             "nothing else."
-            "</div>"), idx="03.1"),
-        panel("Reconcile with the forge", _preflight_block(root), idx="03.2"),
+            "</div>")),
+        panel("Reconcile with the forge", _preflight_block(root)),
         "</div>",
     ]
     return "".join(body)
@@ -295,25 +407,24 @@ def gates(root: str = ".") -> str:
     g = data.gate(root)
     policy = g["policy"]
     body = [
-        head("04", "Quality gate",
+        head("Quality gate",
              "The contract an agent's work is judged by. The markdown is the source of truth; "
              "the machine-readable policy mirrors it, and a disagreement is a bug in the mirror."),
-        panel("", strip([
+        strip([
             metric("blocks 'done'", " ".join(g["must_fix"]), "fix or dispute", "warn"),
             metric("flagged", " ".join(g["flag"]), "reported, not blocking", ""),
             metric("clears a finding", " / ".join(g["clearing"]), "needs-info does not", ""),
             metric("max fix rounds", str(policy.max_fix_rounds), "then escalate", ""),
-        ]), flush=True),
+        ]),
         '<div class="grid g2" style="margin-top:14px">',
         panel("quality-gate.md", doc(markdown.render(g["quality_gate"])) if g["quality_gate"]
-              else empty("missing", "factory/gates/quality-gate.md"), idx="04.1",
+              else empty("missing", "factory/gates/quality-gate.md"),
               meta=g["gate_file_sha"], action=button("Doctor", "doctor", kind="sm")),
         panel("ticket-standard.md", doc(markdown.render(g["ticket_standard"])) if g["ticket_standard"]
-              else empty("missing", "factory/gates/ticket-standard.md"), idx="04.2"),
+              else empty("missing", "factory/gates/ticket-standard.md")),
         "</div>",
         panel("Checks command", f'<div class="body">{pre(policy.checks_command, max_height="80px")}'
-              f'<div class="hint">The gate runs this against the agent branch before it can call work done.</div></div>',
-              idx="04.3"),
+              f'<div class="hint">The gate runs this against the agent branch before it can call work done.</div></div>'),
     ]
     return "".join(body)
 
@@ -336,41 +447,55 @@ def policy(root: str = ".", selected: str = "") -> str:
     backups = policyedit.backups(root)
     current = next((f for f in files if f["name"] == chosen), None)
 
+    try:
+        staged_note = f"{len(json.loads(current['raw']))} top-level keys" if current else ""
+    except Exception:  # noqa: BLE001 - a policy file that does not parse is a fact to show, not a crash
+        staged_note = ""
+    file_tabs = segmented([(f"{f['name']}", f"/policy?file={f['name']}", f["name"])
+                           for f in files], chosen) if files else ""
+
     editor = ""
     if current:
-        editor = panel(f"Edit {current['name']}", (
-            f'<div class="body">'
-            f'<label class="field"><span>proposed file</span>'
-            f'<textarea id="policy-text" spellcheck="false">{esc(current["raw"])}</textarea></label>'
+        editor = panel("", (
+            f'<label class="field"><span>proposed {esc(current["name"])}</span>'
+            f'<textarea id="policy-text" spellcheck="false" rows="22" '
+            f'style="min-height:360px">{esc(current["raw"])}</textarea></label>'
             f'<div class="hint">Validated before it can be staged. Staging writes nothing; '
             f'apply writes a backup first and appends an audit line. Two steps, on purpose.</div>'
-            f'<div class="row" style="margin-top:10px">'
-            f'<button class="btn primary" id="policy-stage" data-policy="{esc(current["name"])}">Validate &amp; stage</button>'
+            f'<div class="row" style="margin-top:12px">'
+            f'<button class="btn primary" id="policy-stage" '
+            f'data-policy="{esc(current["name"])}">Validate &amp; stage</button>'
             f'<span id="policy-state" class="muted"></span></div>'
-            f'<div id="policy-diff" style="margin-top:12px"></div>'
-            f'</div>'), idx="05.2", meta=f"sha {current['sha']}")
+            f'<div id="policy-diff" style="margin-top:12px"></div>'), flush=False,
+            meta=f"sha {esc(current['sha'][:12])}", action=file_tabs)
     body = [
-        head("05", "Policy",
+        head("Policy",
              "What an agent may do: admission, budget, paths, stages, tools. Read them here, "
-             "change them through stage → diff → apply, and every change is backed up and audited."),
+             "change them through stage → diff → apply, and every change is backed up and audited.",
+             crumb="Govern / Policy"),
+        '<div class="grid g-12">',
+        '<div class="grid" style="gap:16px;align-content:start">',
         panel("Policy files", table(
-            [("file", ""), ("rules", "num"), ("bytes", "num"), ("sha", ""), ("description", "")],
-            rows, empty="no policy files"), flush=True,
+            [("file", ""), ("rules", "num"), ("bytes", "num")],
+            [row(raw(a(f"/policy?file={f['name']}", f["name"]),
+                     "mono" + (" sel" if f["name"] == chosen else "")),
+                 num(count(f["rules"])), num(count(f["bytes"])))
+             for f in files], empty="no policy files"), flush=True,
             foot="deny by default: a stage, path or tool that is not listed is refused"),
-        '<div class="grid g-12" style="margin-top:14px">',
-        '<div class="grid" style="gap:14px">',
         panel("Audit trail", table(
             [("when", ""), ("event", ""), ("file", "")],
             [row(cell(esc((e.get("ts") or "")[5:19]), "dim nowrap"),
                  raw(tag(str(e.get("event", "")).split(".")[-1],
                           "ok" if e.get("event") == "policy.apply" else "warn")),
                  cell(e.get("file", "—"), "mono")) for e in audit[:10]],
-            empty="no policy changes from this UI"), idx="05.3", flush=True),
+            empty="no policy changes from this UI"), flush=True),
         panel("Backups", table(
             [("file", ""), ("bytes", "num"), ("", "num")],
             [row(cell(b["name"], "mono dim"), num(count(b["bytes"])),
                  raw(f'<button class="btn sm" data-revert="{esc(b["name"])}">revert</button>'))
-             for b in backups[:6]], empty="nothing to restore"), idx="05.4", flush=True),
-        "</div>", editor, "</div>",
+             for b in backups[:6]], empty="nothing to restore"), flush=True),
+        "</div>",
+        editor or panel("No policy files", empty("factory/policy/ is missing or empty")),
+        "</div>",
     ]
     return "".join(body)
