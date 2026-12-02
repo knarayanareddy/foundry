@@ -188,6 +188,18 @@ class StructureTests(unittest.TestCase):
         self.assertNotIn("&amp;amp;", page)
         self.assertIn("Models &amp; cost", page)
 
+    def test_a_default_view_still_marks_its_tab(self) -> None:
+        """Visiting /runs with no query used to render four tabs with none
+        marked, which is the "which one am I in" the design must answer."""
+        for name, builder in (("runs", lambda: screens.runs(ROOT, "", "")),
+                              ("library", lambda: screens_ops.library(ROOT)),
+                              ("evidence", lambda: screens_proof.evidence(ROOT)),
+                              ("security", lambda: screens_proof.security(ROOT))):
+            with self.subTest(screen=name):
+                body = builder()
+                self.assertEqual(body.count('aria-current="true"'), 1,
+                                 f"{name} must mark exactly one tab on its default view")
+
     def test_page_tabs_mark_the_active_one(self) -> None:
         bar = components.tabs([("A", "/x?tab=a", "a"), ("B", "/x?tab=b", "b")], "b")
         # a tab selects a view of this page; aria-current="page" belongs to the

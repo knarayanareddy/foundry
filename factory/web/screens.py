@@ -185,6 +185,9 @@ def runs(root: str = ".", query: str = "", tab: str = "all") -> str:
     board = data.runs(root)
     t = board["totals"]
     q = query.lower().strip()
+    # The default view has to *say* it is the default: a tab row where none is
+    # marked is the exact "which one am I in?" the design is meant to answer.
+    tab = tab if tab in ("all", "done", "help", "nochain") else "all"
 
     def matches_tab(r: dict) -> bool:
         if tab == "done":

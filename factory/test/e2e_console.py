@@ -196,6 +196,12 @@ def main() -> int:
               f"{opened} of {groups} open")
         crawl(get, html, path, seen, queue)
 
+    print("\n== the default view of a tabbed screen marks its tab ==")
+    for path in ("/runs", "/library", "/evidence", "/security"):
+        html = check_page(get, path)
+        marks = html.count('aria-current="true"')
+        check(marks == 1, f"GET {path} marks exactly one tab by default", f"found {marks}")
+
     variants = {
         "/runs": ["all", "done", "help", "nochain"],
         "/library": ["rules", "playbooks", "contracts"],
