@@ -13,9 +13,11 @@ it by name.
 """
 from __future__ import annotations
 
-from .components import button, cell, esc, head, panel, raw, row, table, tag
-from .fmt import ago
+from .components import (a, button, cell, esc, head, panel, pre, raw, row, table,
+                         tag, toolbar)
+from .fmt import ago, count
 from . import connectors as reg
+from .. import secrets as secret_store
 
 #: state → (label, tag kind). The words are the three states the panel promises,
 #: and `unchecked` is deliberately not one of them.
@@ -44,7 +46,65 @@ def _when(row_data: dict) -> str:
     return taken
 
 
-def connectors(root: str = ".") -> str:
+def _supplied_panel(root: str) -> str:
+    """The one place a credential may be typed — and it never comes back.
+
+    A file input is a form; so is this. The value goes straight into a `0600`
+    file the page cannot read, and what comes back is the name, the time and the
+    size. `forget` is a write too, and audited like the rest.
+    """
+    state = secret_store.state(root)
+    options = "".join(
+        f'<option value="{esc(n)}">{esc(n)}'
+        f'{" · supplied" if n in state["supplied"] else ""}</option>'
+        for n in secret_store.NAMES)
+    form = (
+        '<form method="post" action="/secrets" class="row drop">'
+        '<input type="hidden" name="ui" value="1">'
+        f'<select name="name" aria-label="Which variable">{options}</select>'
+        '<input type="password" name="value" class="grow" autocomplete="off" '
+        'spellcheck="false" placeholder="paste the value" '
+        'aria-label="The value" required>'
+        '<button class="btn" type="submit">Write it</button>'
+        '<span class="fhint">Goes to <code>'
+        f'{esc(secret_store.FILENAME)}</code> with mode <code>0600</code>, '
+        'gitignored, and refused by the file reader. This page never reads it '
+        'back — what you will see is the name, the time and the size.</span>'
+        "</form>")
+
+    rows = []
+    for item in state["names"]:
+        if not item["supplied"]:
+            continue
+        action = ""
+        if item["source"] == "file":
+            action = ('<form method="post" action="/secrets" class="inline">'
+                      '<input type="hidden" name="ui" value="1">'
+                      '<input type="hidden" name="forget" value="1">'
+                      f'<input type="hidden" name="name" value="{esc(item["name"])}">'
+                      '<button class="btn sm ghost" type="submit">Forget</button></form>')
+        rows.append(row(
+            cell(item["name"], "mono"),
+            # `info` on purpose: the e2e vocabulary check reads `ok/warn/bad/plain`
+            # as reachability verdicts, and where a key came from is not one.
+            raw(tag(item["source"], "info")),
+            cell(f"{count(item['bytes'])} bytes" if item["bytes"] else "-", "num"),
+            cell(ago(item["set_at"]) if item["set_at"] else "-", "dim nowrap"),
+            raw(action)))
+
+    meta = (f"{len(state['supplied'])} of {len(secret_store.NAMES)} supplied"
+            + (f" · mode {state['mode']}" if state["mode"] else ""))
+    return panel("Supplied on this machine",
+                 form + table([("variable", ""), ("from", ""), ("size", ""),
+                               ("set", ""), ("", "")], rows,
+                              empty="nothing is supplied here yet — the five rows "
+                                    "above need at least one of these"),
+                 flush=True, meta=meta,
+                 foot="Environment wins over this file: a deployment that sets a "
+                      "key in its orchestrator is never overridden by a local file.")
+
+
+def connectors(root: str = ".", notice: str = "", error: str = "") -> str:
     rows = reg.screen_rows(root)
     checked = rows[0]["checked_at"] if rows else ""
     unresolved = [r for r in rows if r["state"] != "ok"]
@@ -58,6 +118,11 @@ def connectors(root: str = ".") -> str:
         crumb="Operate / Connectors",
         action=button("Check now", "connectors", kind="primary",
                       confirm="one short request per connector, about two seconds each"))]
+
+    if error:
+        body.append(f'<div class="callout bad" role="alert"><b>Refused.</b> {esc(error)}</div>')
+    if notice:
+        body.append(f'<div class="callout ok" role="status">{esc(notice)}</div>')
 
     if not checked:
         body.append('<div class="callout"><b>Never checked on this machine.</b> The '
@@ -95,6 +160,8 @@ def connectors(root: str = ".") -> str:
         foot="Credentials are named, never shown: the console reads whether a "
              "variable is set and sends it only to the endpoint it belongs to."))
 
+    body.append(_supplied_panel(root))
+
     body.append(
         panel("What this panel is not",
               '<div class="body"><p>The console renders evidence and reads this '
@@ -103,7 +170,8 @@ def connectors(root: str = ".") -> str:
               "runner's world from the outside.</p>"
               "<p>A check is a named job, so it appears in the audit trail like "
               "every other write — including the ones that change nothing.</p></div>",
-              foot="No credential can be entered on this page. The secrets file is "
-                   "still the open item; when it lands it will be write-only."))
+              foot="The only credential this page accepts is a name from the list "
+                   "above, written to a file it cannot read back. Nothing else here "
+                   "takes a secret."))
     body.append("</div>")
     return "".join(body)

@@ -316,7 +316,7 @@ to `SIMPLE_SCREENS` or `SPECIAL_SCREENS` in `app.py`.
 | 08 | **Access** | members, roles, teams, OIDC presence, the files governance protects | - |
 | 09 | **Open a ticket** | a ticket the gate will accept, written here and held to its rule before it lands | - |
 | 10 | **Files** | what is actually on this machine, and what has been dropped into the inbox to receive | - |
-| 11 | **Connectors** | what this console can actually reach — five rows, a measured verdict or an honest blank | - |
+| 11 | **Connectors** | what this console can actually reach — five rows, a measured verdict or an honest blank — and, in one form, the keys it needs | - |
 | 12 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | - |
 | 13 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
 | 14 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | - |
@@ -517,6 +517,12 @@ So the page is built from evidence rather than from the module list:
   assistant talks to (`factory/mcp.py`, nine tools, one of which starts a named
   job).
 
+Every path in that table is a **link to the place the claim was read from**: the
+policy row opens `factory/policy/tools.json` in the policy screen, memory and the
+index open their stores in the file reader by absolute path, and the rest open
+the screen that counts them. A row that says `ran` is therefore one click from
+the run that made it so — the difference between an inventory and an assertion.
+
 Four state words and no others: `ran`, `wired · never run`, `switched off`,
 `missing`. The header counts them, and the callout names whatever has not run,
 because a dashboard that turns "not measured" into a green tick is the thing this
@@ -580,7 +586,7 @@ exists** — a reader that answers "not found" for `~/.netrc` still tells you
 whether the file is there. `DENY` covers private keys and certificates
 (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`), `.netrc`,
 `.git-credentials`, `.env` and `.env.*`, `secrets.local.json` (the file the
-console will write when it grows a secrets form), `.ssh`, `.aws`, `.gnupg`,
+console writes, below), `.ssh`, `.aws`, `.gnupg`,
 `.kube`, gcloud config, `.git/config`, and `/proc/<pid>/environ|mem|maps`. The
 refusal is a sentence that says what it was and why, and `..` is resolved to a
 realpath *before* the list is consulted, so `notes/../.netrc` is not an escape.
@@ -639,17 +645,20 @@ dialled at all — `test_web` asserts the list of URLs touched, so a missing
 anything uses `GET /v1/models`, a listing rather than a completion, so a health
 check bills nothing.
 
-**The key is named, never shown.** The panel renders whether `ANTHROPIC_API_KEY`
-is set and never its value; the probe sends a key only to the endpoint that key
-belongs to, and the cached record holds the connector, the verdict, the error and
-the timing. A test puts a canary key in the environment and asserts it is in
-neither the page nor the cache.
+**The key is named, and now it can be supplied.** The panel renders whether
+`ANTHROPIC_API_KEY` is set and never its value; a key written through the console
+lands in `secrets.local.json` (below), and the probe sends a key only to the
+endpoint that key belongs to. The cached record holds the connector, the verdict,
+the error and the timing — no header, no credential, no request body. A test puts
+a canary key in the environment *and* writes one through the form, then asserts
+the value appears in neither the page, the redirect, the audit line nor the
+cache.
 
 ## The write model
 
 The evidence server (`make dashboard`, port 8765) is read-only by construction.
 The console is not, because "set up all the features" is not a read-only task.
-So writes are narrowed to two shapes:
+So writes are narrowed to three shapes:
 
 **1. Jobs.** Every button is a name in one registry (`factory/web/jobs.py`) with
 a fixed argv, a timeout, a stated reason, and a `mutating` flag. Parameters
@@ -660,7 +669,29 @@ finish is appended to `evidence/ui/audit.jsonl` with the argv, actor, exit code
 and duration; the log lands in `evidence/ui/jobs/<id>/`. The client streams that
 log into a right-hand side panel and offers the full page when it is done.
 
-**2. Policy edits.** `factory/policy/*.json` is the constitution, so it takes
+**2. One named credential, write-only.** `factory/secrets.py` is the third
+write and the only one that stores a secret. The panel on `/connectors` offers a
+closed set of eight variable names — a name outside that set is refused with the
+set printed, so the file cannot become a general key-value store — and a
+`POST /secrets` writes the value to `secrets.local.json`, mode `0600`, atomically
+(`os.replace` on a temp file), gitignored, and refused by the file reader by
+name. It is the one write that is **not** read back:
+
+- the page shows the name, the source (environment or file), the size in bytes
+  and when it was set — never the value, because the server never puts it in a
+  template;
+- the audit line carries the name, the byte count and the time, not a digest: a
+  hash of a candidate key is an offline oracle for guessing it;
+- **environment wins over the file**, so an orchestrator that injects a key is
+  never overridden by something on disk, and `apply()` only fills what is absent;
+- the runner calls `apply(".")` at startup, printing how many credentials it took
+  from the file, so a run gets the same keys a click would use;
+- a connector probe hands the token to the one child process that needs it
+  (`gh`, through an explicit `env=`) and to nothing else in the process;
+- **Forget** removes the name, and the last name takes the file with it. Both the
+  set and the forget are audited once, with the name and the byte count.
+
+**3. Policy edits.** `factory/policy/*.json` is the constitution, so it takes
 three steps, not one:
 
 1. **validate**, parse, check required keys per file, check every entry has an
@@ -676,8 +707,8 @@ The console makes exactly one kind of outbound request, and only when a person
 presses **Check now** on `/connectors`: a named job, 2.5 s per connector, cached.
 Rendering a page never opens a socket.
 
-What the console will never do: merge, push, close a ticket, delete evidence, or
-run an arbitrary command. (It can delete a file it received into its own inbox —
+What the console will never do: merge, push, close a ticket, delete evidence,
+read a secret back out of the file it wrote, or run an arbitrary command. (It can delete a file it received into its own inbox —
 that is bytes the console put there today, not evidence.) Those stay human acts
 with human evidence.
 

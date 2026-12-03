@@ -58,6 +58,8 @@ from .profiles import (ProfileError, load_profile, profile_config_fields,
 from .scan import ScanError, scan_diff, verdict as scan_verdict_of
 from .teams import build_team, describe_team, team_names
 
+from .. import secrets as secret_store
+
 #: The tool PEP's policy when a run has no engine of its own (simulation): this
 #: repository's real deny list, not a softer one written for the demo.
 DEFAULT_TOOL_POLICY_DIR = "factory/policy"
@@ -2037,6 +2039,15 @@ def build_simulations(evidence_dir: str) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Credentials the console wrote to the local file are in play here — for this
+    # process only, and only for names the environment does not already set.
+    try:
+        supplied = secret_store.apply(".")
+    except Exception:                       # noqa: BLE001 — a bad file must not stop a tick
+        supplied = 0
+    if supplied:
+        print(f"foundry-runner: {supplied} credential(s) from {secret_store.FILENAME}",
+              file=sys.stderr)
     parser = argparse.ArgumentParser(prog="foundry-runner", description=__doc__)
     parser.add_argument("command",
                         choices=["tick", "simulate", "sweep", "status", "preflight",

@@ -36,6 +36,8 @@ import time
 import urllib.error
 import urllib.request
 
+from .. import secrets as secret_store
+
 UI_DIR = os.path.join("evidence", "ui")
 CACHE = os.path.join(UI_DIR, "connectors.json")
 #: One short attempt. A connector that cannot answer in this long is, for a
@@ -45,9 +47,14 @@ TIMEOUT = 2.5
 READ_CAP = 64 * 1024
 
 
-def _env_names(*names: str) -> list[str]:
-    """Which of these are set — the names, never the values."""
-    return [n for n in names if os.environ.get(n)]
+def _supplied(names: tuple[str, ...], root: str = ".") -> list[str]:
+    """Which of these names have a value here — environment or the secrets file.
+
+    Names only. The console can say *that* a key is supplied and since when; it
+    never holds the value long enough to render it (see `factory/secrets.py`).
+    """
+    from_file = secret_store.present(root)
+    return [n for n in names if os.environ.get(n) or n in from_file]
 
 
 #: The five things the runner reaches out to, each with what it powers and what
@@ -110,14 +117,14 @@ def by_id(name: str) -> dict | None:
 
 
 # ── configuration: offline, always answerable ──────────────────────────────
-def config(connector: dict, *, which=shutil.which) -> dict:
+def config(connector: dict, *, which=shutil.which, root: str = ".") -> dict:
     """What is on this box for this connector, with no packet sent.
 
     `which` is injectable so a test can ask "what if opa were not installed"
     without uninstalling it.
     """
     found = which(connector["cli"]) if connector.get("cli") else ""
-    set_env = _env_names(*connector.get("env", ()))
+    set_env = _supplied(tuple(connector.get("env", ())), root)
     missing = []
     if connector.get("cli") and not found:
         missing.append(f"`{connector['cli']}` on PATH")
@@ -192,11 +199,12 @@ def _http(url: str, *, data: bytes | None = None, headers: dict | None = None,
         return False, f"{type(exc).__name__}: {exc}"
 
 
-def _run(argv: list[str], timeout: float = TIMEOUT) -> tuple[bool, str]:
+def _run(argv: list[str], timeout: float = TIMEOUT,
+         env: dict | None = None) -> tuple[bool, str]:
     """One command, no shell, short rope. Its stderr is the error you see."""
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
-                              shell=False)
+                              shell=False, env=env)
     except FileNotFoundError:
         return False, f"{argv[0]}: not on PATH"
     except subprocess.TimeoutExpired:
@@ -211,7 +219,7 @@ def _run(argv: list[str], timeout: float = TIMEOUT) -> tuple[bool, str]:
 
 
 def check_one(connector: dict, cfg: dict, *, timeout: float = TIMEOUT,
-              http=_http, run=_run) -> dict:
+              http=_http, run=_run, root: str = ".") -> dict:
     """The verdict for one connector, with what was actually tried."""
     started = time.time()
     if not cfg["configured"]:
@@ -227,18 +235,26 @@ def check_one(connector: dict, cfg: dict, *, timeout: float = TIMEOUT,
             return False, f"{type(exc).__name__}: {exc}"
 
     if cid == "github":
-        ok, said = attempt(run, ["gh", "api", "rate_limit"], timeout)
+        # A token written through the console lives in the file, not in this
+        # process: hand it to the one child that needs it and to nothing else.
+        token = (secret_store.lookup("GH_TOKEN", root)
+                 or secret_store.lookup("GITHUB_TOKEN", root))
+        child = {}
+        if token and not (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")):
+            child = {"env": {**os.environ, "GH_TOKEN": token}}
+        ok, said = attempt(run, ["gh", "api", "rate_limit"], timeout, **child)
         # the command prints a JSON blob on success; the useful fact is that it
         # answered at all, so the row says that rather than `{`
         detail = "the API answered" if ok else said
     elif cid == "model":
-        key = (os.environ.get("ANTHROPIC_API_KEY")
-               or os.environ.get("ANTHROPIC_AUTH_TOKEN") or "")
+        key = (secret_store.lookup("ANTHROPIC_API_KEY", root)
+               or secret_store.lookup("ANTHROPIC_AUTH_TOKEN", root) or "")
         headers = {"anthropic-version": "2023-06-01", "accept": "application/json"}
         if key:
             headers["x-api-key"] = key
-        elif os.environ.get("OPENAI_API_KEY"):
-            headers["authorization"] = f"Bearer {os.environ['OPENAI_API_KEY']}"
+        elif secret_store.lookup("OPENAI_API_KEY", root):
+            headers["authorization"] = (
+                f"Bearer {secret_store.lookup('OPENAI_API_KEY', root)}")
         base = os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/")
         url = (base or "https://api.anthropic.com") + "/v1/models"
         ok, detail = attempt(http, url, headers=headers, timeout=timeout)
@@ -267,9 +283,9 @@ def probe(root: str = ".", *, timeout: float = TIMEOUT, which=shutil.which,
     """Check every connector, write the cache, return what was found."""
     checks = {}
     for connector in CONNECTORS:
-        cfg = config(connector, which=which)
+        cfg = config(connector, which=which, root=root)
         checks[connector["id"]] = check_one(connector, cfg, timeout=timeout,
-                                            http=http, run=run)
+                                            http=http, run=run, root=root)
     payload = {"checked_at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()),
                "checks": checks}
     write_cache(root, payload)
@@ -282,7 +298,7 @@ def screen_rows(root: str = ".", *, which=shutil.which) -> list[dict]:
     checked_at = cache.get("checked_at", "")
     rows = []
     for connector in CONNECTORS:
-        cfg = config(connector, which=which)
+        cfg = config(connector, which=which, root=root)
         verdict = cache.get("checks", {}).get(connector["id"]) or {}
         state = verdict.get("state", "")
         if not cfg["configured"]:
@@ -313,6 +329,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=".")
     parser.add_argument("--timeout", type=float, default=TIMEOUT)
     args = parser.parse_args(argv)
+    # a key supplied through the console's file is in play for this check, and
+    # for nothing else in this process.
+    secret_store.apply(args.root)
     result = probe(args.root, timeout=args.timeout)
     width = max(len(c["label"]) for c in CONNECTORS)
     for connector in CONNECTORS:

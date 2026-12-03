@@ -715,6 +715,17 @@ def main() -> int:
     check("/connectors" in html or "Bridges" in html,
           "the connectors are part of the inventory")
     check('href="/map"' in html, "and it links to the map of the same machine")
+    check('href="/policy?file=tools.json"' in html,
+          "the tool-policy row links to the file it was read from")
+    check('href="/files?path=' in html,
+          "the store rows link to the reader, by absolute path")
+    links = re.findall(r'href="(/files\?path=[^"]+)"', html)
+    check(len(links) >= 2, "memory and the index each have one", f"{len(links)}")
+    for href in links[:2]:
+        status, body, _ = get(href.replace("&amp;", "&"))
+        check(status == 200 and "Refused." not in body,
+              "and the reader opens it", href[:60])
+    check("Every path is a link" in html, "the page says the paths are links")
 
     print("\n== connectors: what it can reach, and how it knows ==")
     html = check_page(get, "/connectors", label="/connectors", expect_title="Connectors")
@@ -729,6 +740,18 @@ def main() -> int:
     check("never checked" in states or "reachable" in states or "unreachable" in states,
           "a row carries a measured verdict or admits it has none",
           ", ".join(sorted(states)))
+    check("Supplied on this machine" in html, "there is a panel for supplying a key")
+    check('type="password"' in html, "the field is a password field, not a text box")
+    check('action="/secrets"' in html and 'name="ui" value="1"' in html,
+          "the form posts to /secrets with the marker the guard expects")
+    check("never reads it back" in html,
+          "and the page says it will show the name, not the value")
+    status, body, _ = get("/files?path=" + urllib.parse.quote(
+        os.path.join(os.getcwd(), "secrets.local.json")))
+    check(status == 200 and "Refused." in body,
+          "the file reader refuses the secrets file by name")
+    check("secrets.local.json" not in body.split("Refused.")[0][-200:],
+          "and does not print its contents")
     _, registry_body, _ = get("/api/jobs")
     names = {j.get("name") for j in json.loads(registry_body).get("jobs", [])}
     check("connectors" in names, "the connector check is in the job registry")
