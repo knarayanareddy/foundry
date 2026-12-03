@@ -469,6 +469,38 @@ def main() -> int:
     status, _junk, _ = get("/map?node=../../etc/passwd")
     check(status == 200, "a traversal in ?node= is still a page", str(status))
 
+    print("\n== the fix and the place to make it ==")
+    status, deck_html, _ = get("/deck")
+    fixes = re.findall(r'<a href="([^"]+)" class="fixlink">([^<]*)</a>', deck_html)
+    check(len(fixes) >= 1, "a cause on the overview ends in a link to where you fix it",
+          f"{len(fixes)} links")
+    for href, label in fixes:
+        check(href.startswith("/intake") or href.startswith("/policy"),
+              "every fix link goes somewhere that can host the fix", href)
+        check(bool(label.strip()), "and says what it opens", label)
+    numbers = [int(n) for n in re.findall(r'href="/intake\?ticket=(\d+)"', deck_html)]
+    if numbers:
+        status, prefilled, _ = get(f"/intake?ticket={numbers[0]}")
+        check(status == 200, "the number in the link opens the form", str(status))
+        check(f'name="ticket" value="{numbers[0]}"' in prefilled,
+              "with the ticket it named", str(numbers[0]))
+        check(f"Ticket #{numbers[0]}" in prefilled, "and says which ticket it is on")
+    status, run_list, _ = get("/runs?tab=help")
+    newest = re.findall(r'href="(/runs/[a-z0-9-]+)"', run_list)[:6]
+    documented = ""
+    for path in newest:
+        status, page, _ = get(path)
+        check(status == 200, f"the stopped run at {path} renders")
+        check("To unblock:" in page, f"{path} says what to unblock")
+        for href in re.findall(r'<a href="([^"]+)" class="fixlink">', page):
+            check(href.startswith("/intake") or href.startswith("/policy"),
+                  "a fix link on a run page goes where the fix is made", href)
+        if "acceptance criteria" in page and "/intake?ticket=" in page:
+            documented = path
+    check(bool(documented),
+          "a run stopped for a missing criterion links straight to the form that writes one",
+          documented or "no documentary stop among the newest six")
+
     print("\n== opening a ticket from the console ==")
     status, ticket_html, _ = get("/intake")
     check(status == 200 and 'name="criteria"' in ticket_html, "the ticket form is served")

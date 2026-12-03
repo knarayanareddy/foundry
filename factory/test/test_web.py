@@ -20,7 +20,8 @@ from html.parser import HTMLParser
 from factory.web import (app, components, data, jobs, mapdata, markdown, policyedit,
                          registry, screens_map)
 from factory.web import fmt as fmt_mod
-from factory.web import screens, screens_ops, screens_proof, screens_setup
+from factory.web import (screens, screens_intake, screens_ops, screens_proof,
+                         screens_setup)
 
 ROOT = os.path.abspath(".")
 
@@ -753,6 +754,14 @@ class IntakeTests(unittest.TestCase):
                         "the form has to refuse what the gate would only discover later")
 
     # -- staging and applying --------------------------------------------
+    def test_the_preview_is_not_a_table(self) -> None:
+        """`raw()` is a table cell, not "emit HTML" — using it for a callout put a
+        `<td>` around the verdict, outside any table."""
+        _, _, body = self.call("/intake", "POST", self.form(title="Not a table"))
+        main = body[body.index('<main class="content">'):]
+        self.assertNotIn("<td", main)
+        self.assertNotIn("<tr", main)
+
     def test_the_preview_stages_without_writing(self) -> None:
         code, _, body = self.call("/intake", "POST", self.form(title="Stage only"))
         self.assertEqual(code, 200)
@@ -828,6 +837,80 @@ class IntakeTests(unittest.TestCase):
                 with self.assertRaises(policyedit.PolicyError):
                     policyedit.stage(self.root, name, "# x\n")
 
+    # -- arriving from a stopped run -------------------------------------
+    def test_a_ticket_number_opens_the_form_for_that_ticket(self) -> None:
+        code, _, body = self.call("/intake?ticket=8")
+        self.assertEqual(code, 200)
+        self.assertIn('name="ticket" value="8"', body)
+        self.assertIn("no copy of it in this repo", body)
+        self.assertIn("tickets/ticket-08-", body)
+        self.assertIn("cannot call it", body)
+
+    def test_a_ticket_with_a_file_here_is_prefilled_and_edited(self) -> None:
+        name = "ticket-08-the-thing.md"
+        text = ("# The thing\n\n## What/Why\nbecause\n\n## Acceptance criteria\n"
+                "- [ ] one\n\n## Must not break\n- two\n\n## Context\nsomething a "
+                "person wrote, that the form does not own\n")
+        with open(os.path.join(self.root, "tickets", name), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        self.addCleanup(os.remove, os.path.join(self.root, "tickets", name))
+
+        code, _, body = self.call("/intake?ticket=8")
+        self.assertEqual(code, 200)
+        self.assertIn("editing", body)
+        self.assertIn(f"tickets/{name}", body)
+        self.assertIn('value="The thing"', body)
+
+        # the form round-trips the file it opened, extra sections and all
+        parsed = screens_intake.parse_ticket(text)
+        self.assertEqual(screens_intake.render_markdown(**parsed), text)
+        self.assertIn("something a person wrote", parsed["extra"])
+
+        # and saving it unchanged stages a no-op against the bytes on disk
+        staged = policyedit.stage(self.root, f"tickets/{name}",
+                                  screens_intake.render_markdown(**parsed))
+        self.assertEqual(staged["diff"], "no textual change")
+
+    def test_a_bad_ticket_number_is_ignored_not_echoed(self) -> None:
+        for query in ("abc", "0", "999999999", "<script>", "-4"):
+            with self.subTest(query=query):
+                code, _, body = self.call(f"/intake?ticket={query}")
+                self.assertEqual(code, 200)
+                self.assertNotIn('name="ticket"', body)
+                self.assertNotIn("<script>", body)
+                self.assertIn("tickets/ticket-10-", body, "the next free number, not a guess")
+
+    def test_the_number_survives_the_post_and_names_the_file(self) -> None:
+        code, _, body = self.call("/intake", "POST",
+                                  self.form(title="Ticket twelve", ticket="12"))
+        self.assertEqual(code, 200)
+        self.assertIn("tickets/ticket-12-ticket-twelve.md", body)
+        self.assertIn("gh issue edit 12 --body-file tickets/ticket-12-ticket-twelve.md", body)
+        token = re.search(r'name="token" value="([0-9a-f]+)"', body).group(1)
+        self.assertEqual(self.call("/intake/apply", "POST",
+                                   {"ui": "1", "token": token})[0], 303)
+        self.assertIn("ticket-12-ticket-twelve.md", self.tickets())
+
+    def test_a_ticket_number_is_not_a_path(self) -> None:
+        code, _, body = self.call("/intake", "POST",
+                                  self.form(title="Escape", ticket="../../etc/passwd"))
+        self.assertEqual(code, 200)
+        self.assertNotIn("tickets/../../", body)
+        self.assertIn("tickets/ticket-10-", body)
+
+    def test_every_ticket_in_this_repo_round_trips(self) -> None:
+        """Opening a file in the form and saving it untouched must change
+        nothing — otherwise prefilling is a rewrite, not an edit."""
+        base = os.path.join(ROOT, "tickets")
+        names = sorted(n for n in os.listdir(base) if n.endswith(".md"))
+        self.assertTrue(names, "the repo ships starter tickets")
+        for name in names:
+            with self.subTest(name=name):
+                text = open(os.path.join(base, name), encoding="utf-8").read()
+                self.assertEqual(
+                    screens_intake.render_markdown(**screens_intake.parse_ticket(text)),
+                    text)
+
     def test_the_screen_is_in_the_registry(self) -> None:
         self.assertIn("intake", registry.slugs())
         self.assertIn("intake", app.SERVED_SCREENS)
@@ -875,6 +958,50 @@ class StopReasonTests(unittest.TestCase):
             read = data.stop_reason([f"agent-needs-help: {needles[0]}"], ticket=7)
             self.assertEqual(read["key"], key, label)
             self.assertIn("ticket #7", read["action"])
+
+    def test_each_cause_points_at_the_place_you_fix_it(self) -> None:
+        """The sentence says what to do; the link says where. A reason whose fix
+        happens somewhere this console cannot drive has no link at all."""
+        documentary = {"criteria", "questions", "scope", "stall"}
+        for key, _label, _note, needles, _action in data.REASONS:
+            read = data.stop_reason([f"agent-needs-help: {needles[0]}"], ticket=7)
+            fix = read["fix"]
+            if key in documentary:
+                self.assertEqual(fix.get("href"), "/intake?ticket=7", key)
+                self.assertEqual(fix.get("label"), data.FIX_LABEL[key], key)
+            elif key == "budget":
+                self.assertEqual(fix.get("href"), "/policy?file=budget.json")
+            else:
+                self.assertEqual(fix, {}, f"{key} has no home in this console")
+
+    def test_a_reason_with_no_ticket_opens_the_form_unnumbered(self) -> None:
+        self.assertEqual(data.fix_for("criteria", None), {"href": "/intake",
+                                                          "label": "Write it"})
+        self.assertEqual(data.fix_for("criteria", "8")["href"], "/intake",
+                         "a ticket number that is not an int is not a ticket")
+
+    def test_a_group_links_a_number_only_when_it_is_one_ticket(self) -> None:
+        roll = data.stop_reasons(ROOT)
+        for group in roll["groups"]:
+            fix = group["fix"]
+            if len(group["tickets"]) == 1 and data.FIX_HREF.get(group["key"], "").endswith("{n}"):
+                self.assertTrue(fix["href"].endswith(f"ticket={group['tickets'][0]}"),
+                                f"{group['key']}: {fix}")
+            if len(group["tickets"]) > 1:
+                self.assertNotIn("ticket=", fix.get("href", ""),
+                                 "a group of several tickets must not pick one")
+
+    def test_a_reason_that_cannot_be_fixed_here_renders_no_button(self) -> None:
+        self.assertEqual(screens._fix_link({}), "")
+        self.assertEqual(screens._fix_link(None), "")
+        link = screens._fix_link({"href": "/intake?ticket=8", "label": "Write it"})
+        self.assertIn('href="/intake?ticket=8"', link)
+        self.assertIn("Write it", link)
+
+    def test_the_deck_puts_a_link_on_the_causes_it_can_host(self) -> None:
+        html = screens.deck(ROOT)
+        hosting = [g for g in data.stop_reasons(ROOT)["groups"] if g.get("fix")]
+        self.assertEqual(html.count("fixlink"), len(hosting))
 
     def test_the_deck_shows_each_cause_with_its_count(self) -> None:
         html = screens.deck(ROOT)

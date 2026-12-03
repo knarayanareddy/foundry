@@ -207,6 +207,44 @@ REASONS: tuple[tuple[str, str, str, tuple[str, ...], str], ...] = (
 
 _ORDER = {key: i for i, (key, *_rest) in enumerate(REASONS)}
 
+#: Where a person *does* the next step, for the reasons this console can host.
+#: `{n}` is the ticket number. A reason with no entry is a step that happens
+#: somewhere the console cannot drive — a failing check in the branch, a review
+#: on the forge — so it stays a sentence rather than a link that goes nowhere.
+FIX_HREF: dict[str, str] = {
+    "criteria": "/intake?ticket={n}",
+    "questions": "/intake?ticket={n}",
+    "scope": "/intake?ticket={n}",
+    "stall": "/intake?ticket={n}",
+    "budget": "/policy?file=budget.json",
+}
+#: The link says what it opens, in the same voice as the sentence before it.
+FIX_LABEL: dict[str, str] = {
+    "criteria": "Write it",
+    "questions": "Answer them",
+    "scope": "Widen it",
+    "stall": "Say what it should be",
+    "budget": "Open budget.json",
+}
+
+
+def fix_for(key: str, ticket: object = None) -> dict:
+    """The button next to the sentence: where, or nothing.
+
+    A group of runs can span several tickets, and `ticket=None` is how that
+    arrives here — the form then opens without a number rather than silently
+    picking one of them.
+    """
+    href = FIX_HREF.get(key, "")
+    if not href:
+        return {}
+    if "{n}" in href:
+        if not isinstance(ticket, int) or isinstance(ticket, bool):
+            href = href.split("?")[0]
+        else:
+            href = href.format(n=ticket)
+    return {"href": href, "label": FIX_LABEL[key]}
+
 
 def _next_step(key: str) -> str:
     for row in REASONS:
@@ -270,7 +308,7 @@ def stop_reason(attention: list[str] | None, *, ticket: object = None,
                   "recorded cause." if key == "unstated" else
                   f"Read the run log, which is the evidence, then re-label {subject}."))
     return {"key": key, "label": label, "note": note, "action": action,
-            "evidence": lines[0] if lines else ""}
+            "fix": fix_for(key, ticket), "evidence": lines[0] if lines else ""}
 
 
 def stop_reasons(root: str = ".") -> dict:
@@ -286,12 +324,18 @@ def stop_reasons(root: str = ".") -> dict:
                            outcome=row.get("outcome") or "")
         g = groups.setdefault(read["key"], {"key": read["key"], "label": read["label"],
                                             "note": read["note"], "action": read["action"],
-                                            "count": 0, "runs": [], "tickets": []})
+                                            "fix": read["fix"], "count": 0,
+                                            "runs": [], "tickets": []})
         g["count"] += 1
         g["runs"].append({"run_id": row["run_id"], "ticket": row.get("ticket")})
         if row.get("ticket") is not None and row["ticket"] not in g["tickets"]:
             g["tickets"].append(row["ticket"])
     items = sorted(groups.values(), key=lambda g: (-g["count"], _ORDER.get(g["key"], 99)))
+    for group in items:
+        # one ticket in the group: the link can name it. Several: it opens the
+        # form empty, because picking one of them would be a guess.
+        group["fix"] = fix_for(group["key"],
+                              group["tickets"][0] if len(group["tickets"]) == 1 else None)
     return {"total": sum(g["count"] for g in items), "groups": items,
             "unreadable": list(board["skipped"]),
             "unexplained": [g["key"] for g in items if g["key"] in ("other", "unstated")]}
