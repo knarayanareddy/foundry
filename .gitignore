@@ -34,3 +34,8 @@ evidence/monitoring/
 
 # research scratch (third-party product screenshots, not ours to ship)
 image-search/
+
+# The cross-run memory store is written by runs (R-024). Simulated runs write
+# simulated dispositions; a real deployment commits the store deliberately.
+.factory-memory-placeholder:
+factory/memory/

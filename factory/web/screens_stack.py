@@ -61,7 +61,18 @@ def run_states(root: str = ".") -> list[dict]:
 
 def ledger_kinds(root: str = ".") -> dict[str, int]:
     """How many events of each kind the ledgers hold — the exercise counter."""
+    return ledger_counts(root)[0]
+
+
+def ledger_counts(root: str = ".") -> tuple[dict[str, int], dict[str, int]]:
+    """Events by kind, and research events by source (index, memory, …).
+
+    The source matters: a `research` event with `source: memory` is proof the
+    wisdom stage was handed prior runs' dispositions, while `source: index` is
+    the shortlist. One number for both would hide which seam ran.
+    """
     kinds: dict[str, int] = {}
+    sources: dict[str, int] = {}
     for path in glob.glob(os.path.join(root, "evidence/runs/*/ledger.jsonl")):
         try:
             with open(path, encoding="utf-8") as fh:
@@ -70,14 +81,19 @@ def ledger_kinds(root: str = ".") -> dict[str, int]:
                     if not line:
                         continue
                     try:
-                        kind = json.loads(line).get("kind", "")
+                        event = json.loads(line)
                     except ValueError:
                         continue
-                    if kind:
-                        kinds[kind] = kinds.get(kind, 0) + 1
+                    kind = event.get("kind", "")
+                    if not kind:
+                        continue
+                    kinds[kind] = kinds.get(kind, 0) + 1
+                    if kind == "research":
+                        source = (event.get("payload") or {}).get("source", "?")
+                        sources[source] = sources.get(source, 0) + 1
         except OSError:
             continue
-    return kinds
+    return kinds, sources
 
 
 #: The prompt key a playbook's text ends up in. `state.json` records
@@ -153,7 +169,7 @@ def memory(root: str = ".") -> dict:
                 kind = entry.get("kind", "?")
                 kinds[kind] = kinds.get(kind, 0) + 1
                 last = entry.get("ts", last)
-    recalled = ledger_kinds(root).get("research", 0)
+    recalled = ledger_counts(root)[1].get("memory", 0)
     return {"path": path, "exists": os.path.isfile(path), "entries": entries,
             "kinds": kinds, "last": last, "recalled": recalled,
             "state": "exercised" if entries else "wired"}
@@ -172,10 +188,11 @@ def index_state(root: str = ".") -> dict:
             tree = str(data.get("tree_hash", ""))[:12]
         except (OSError, ValueError):
             pass
-    kinds = ledger_kinds(root)
+    sources = ledger_counts(root)[1]
+    events = sources.get("index", 0)
     return {"path": path, "built": built, "files": files, "tree": tree,
-            "events": kinds.get("research", 0),
-            "state": "exercised" if kinds.get("research") else ("wired" if built else "off")}
+            "events": events,
+            "state": "exercised" if events else ("wired" if built else "off")}
 
 
 def tool_policy(root: str = ".") -> dict:
@@ -197,16 +214,17 @@ def tool_policy(root: str = ".") -> dict:
         pass
     kinds = ledger_kinds(root)
     audits = glob.glob(os.path.join(root, "evidence/runs/*/mcp-audit.jsonl"))
-    calls = 0
+    audited = 0
     for path_ in audits:
         try:
             with open(path_, encoding="utf-8") as fh:
-                calls += sum(1 for line in fh if line.strip())
+                audited += sum(1 for line in fh if line.strip())
         except OSError:
             pass
     return {"path": path, "allows": allows, "denies": denies,
-            "tool_events": kinds.get("tool-policy", 0) + kinds.get("tool", 0),
-            "mcp_calls": calls}
+            "tool_events": kinds.get("tool", 0) + kinds.get("tool-policy", 0),
+            "mcp_calls": max(kinds.get("mcp_call", 0), audited),
+            "mcp_audits": len(audits)}
 
 
 def mcp_servers(root: str = ".") -> list[dict]:
@@ -269,9 +287,10 @@ def parts(root: str = ".") -> list[dict]:
          "state": "exercised" if rules else "missing"},
         {"part": "Tool policy", "where": "factory/policy/tools.json",
          "evidence": f"{len(tactics['denies'])} denials · "
-                     f"{tactics['tool_events']} tool-policy events in ledgers",
+                     f"{tactics['tool_events']} tool calls evaluated · "
+                     f"{tactics['mcp_calls']} through the governed server",
          "detail": "a tool call is evaluated before it can be obeyed",
-         "state": "exercised" if tactics["tool_events"] else "wired"},
+         "state": "exercised" if tactics["tool_events"] or tactics["mcp_calls"] else "wired"},
         {"part": "Memory", "where": "factory/memory/decisions.jsonl",
          "evidence": f"{mem['entries']} entries · recalled by "
                      f"{mem['recalled']} research events",

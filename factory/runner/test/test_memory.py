@@ -317,13 +317,22 @@ class RunnerMemoryIntegrationTests(WiringHarness):
         self.assertEqual(len(research[0]["payload"]["tree_hash"]), 64)
 
     def test_defaults_unchanged_no_context_no_memory(self) -> None:
+        """With org memory off, the run neither reads the store nor writes to it.
+
+        The assertion is about *this* run's effect, not about the repository: a
+        simulated run may already have filled the default store, and a test that
+        fails because some other command wrote a file is a test about the
+        checkout, not about the code.
+        """
+        before = MemoryLog(DEFAULT_PATH).read() if os.path.exists(DEFAULT_PATH) else []
         forge = self.clean_review_hook()
         self.seed(forge)
         agent = _SpyAgent()
         runner, _git, _agent = self.make_runner(forge, agent=agent)
         self.assertEqual(runner.tick(), LABEL_DONE)
         self.assertEqual(agent.wisdom_contexts, [""])
-        self.assertFalse(os.path.exists(DEFAULT_PATH))
+        after = MemoryLog(DEFAULT_PATH).read() if os.path.exists(DEFAULT_PATH) else []
+        self.assertEqual(len(after), len(before), "a default run writes no memory")
 
     def test_broken_memory_degrades_to_a_named_event(self) -> None:
         forge = self.clean_review_hook()
