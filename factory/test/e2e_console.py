@@ -612,6 +612,87 @@ def main() -> int:
     check(restored == digest_before, "the file is byte-identical again",
           "restore from git if this fails: git checkout -- factory/policy/" + target)
 
+    print("\n== files: the reader, and an inbox that receives ==")
+    inbox_dir = os.path.join(root, "evidence/ui/inbox")
+    held_before = sorted(os.listdir(inbox_dir)) if os.path.isdir(inbox_dir) else []
+    html = check_page(get, "/files", label="/files", expect_title="Files")
+    check("Receive it" in html, "the inbox offers a real file input")
+    check('enctype="multipart/form-data"' in html, "the form says it carries a file")
+    check("no login" in html.lower(),
+          "the screen says out loud that it has no login")
+
+    readme = os.path.join(root, "README.md")
+    if os.path.isfile(readme):
+        digest = hashlib.sha256(open(readme, "rb").read()).hexdigest()
+        status, body, _ = get("/files?path=README.md")
+        check(status == 200, "a file in the repo opens", str(status))
+        check(digest in body, "the page shows the hash of the bytes it read")
+        check("<pre" in body, "and the bytes themselves")
+        status, body, headers = get("/files/raw?path=README.md")
+        check(status == 200, "the download route answers", str(status))
+        check("attachment" in (headers.get("Content-Disposition") or "").lower(),
+              "and it arrives as a download, not a page")
+    else:
+        check(False, "README.md exists to read")
+
+    denied = urllib.parse.quote(os.path.expanduser("~/.netrc"))
+    status, body, _ = get("/files?path=" + denied)
+    check(status == 200 and "Refused." in body, "a credential is refused, in words",
+          body[:80])
+    check("credential by name" in body, "and the refusal says why")
+    check(os.path.expanduser("~/.netrc") not in body.replace(denied, ""),
+          "the refused path is not echoed as readable content")
+
+    status, body, _ = get("/files?path=tickets")
+    check(status == 200, "a directory lists")
+    check("ticket-01" in body, "and lists what is in it")
+
+    # a real upload, the way a browser sends one: multipart, an Origin, a marker
+    boundary = "----foundrye2e"
+    note = ("a file that arrived through the browser\n"
+            "and is now bytes on this disk\n").encode()
+    part = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"ui\"\r\n\r\n1\r\n"
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
+            f"filename=\"e2e-note.txt\"\r\nContent-Type: text/plain\r\n\r\n").encode()
+    payload = part + note + f"\r\n--{boundary}--\r\n".encode()
+    origin = get.base
+    req = urllib.request.Request(
+        get.base + "/files/upload", data=payload, method="POST",
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                 "Origin": origin})
+    try:
+        opener = urllib.request.build_opener(_NoRedirect)
+        with opener.open(req, timeout=60) as res:
+            status, where = res.status, res.headers.get("Location", "")
+    except urllib.error.HTTPError as exc:
+        status, where = exc.code, exc.headers.get("Location", "")
+    check(status == 303, "an upload answers 303 back to the page", str(status))
+    check("notice=received" in where, "and says so in the address", where)
+    held_after = sorted(os.listdir(inbox_dir)) if os.path.isdir(inbox_dir) else []
+    check(len(held_after) == len(held_before) + 1, "the bytes are on disk",
+          f"{len(held_before)} -> {len(held_after)}")
+    landed = [n for n in held_after if n not in held_before]
+    if landed:
+        kept = os.path.join(inbox_dir, landed[0])
+        check(open(kept, "rb").read() == note, "byte for byte, unchanged")
+        check(os.stat(kept).st_mode & 0o111 == 0, "and not made executable")
+        status, body, _ = get("/files?path=" + urllib.parse.quote(kept))
+        check(status == 200 and "arrived through the browser" in body,
+              "the reader can open what the inbox received")
+        _, audit_body, _ = get("/api/audit")
+        events = json.loads(audit_body)
+        events = events.get("audit", events) if isinstance(events, dict) else events
+        carve = [e for e in events if e.get("event") == "inbox.upload"]
+        check(bool(carve), "the upload is in the audit trail")
+        check(any(e.get("sha256") == hashlib.sha256(note).hexdigest() for e in carve),
+              "with the hash of what was stored")
+        status, headers, _ = get.form("/files/delete", {"ui": "1", "name": landed[0]},
+                                      headers={"Origin": origin}, follow=False)
+        check(status == 303, "deleting it answers 303", str(status))
+        left = sorted(os.listdir(inbox_dir)) if os.path.isdir(inbox_dir) else []
+        check(left == held_before, "and the inbox is where it started",
+              f"{held_before} -> {left}")
+
     print("\n== pasted diff review ==")
     diff = ("--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-aws = 'AKIAIOSFODNN7EXAMPLE'\n+aws = os.environ['AWS_KEY']\n")
     status, body = get.post("/api/review", {"diff": diff, "json": True})

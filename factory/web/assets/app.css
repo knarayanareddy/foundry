@@ -1407,6 +1407,49 @@ main.content { view-transition-name: content; }
 .map-dialog .close { position: absolute; top: 10px; right: 10px; }
 .map-dialog::backdrop { background: rgba(2, 5, 9, .62); }
 
+/* ── /files: the medium ────────────────────────────────────────────────────
+   Two things live here and they look different on purpose. The inbox is a
+   form you act on; the reader is a listing you scan. Neither gets a new
+   component vocabulary — the drop strip is a `.row` with a real file input,
+   and a file's facts are the map dialog's label/value grid, unscoped. */
+.files .drop {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding: 14px 16px; border-bottom: 1px solid var(--border);
+}
+.files .drop input[type=file] {
+  font-size: var(--fs-12); color: var(--text-2); max-width: 100%;
+}
+.files .drop input[type=file]::file-selector-button {
+  font: inherit; font-size: var(--fs-12); font-weight: 600; color: var(--text);
+  background: var(--surface-2); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm); padding: 6px 10px; margin-right: 10px;
+  cursor: pointer;
+}
+.files .drop input[type=file]::file-selector-button:hover {
+  border-color: var(--accent-ring); background: var(--accent-soft);
+}
+.files .fhint {
+  flex: 1 1 100%; font-size: var(--fs-12); color: var(--text-3); line-height: 1.6;
+}
+.files form.inline { display: inline; margin: 0; }
+.files .mrow {
+  display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 6px 16px;
+  padding: 8px 0; border-bottom: 1px solid var(--border);
+}
+.files .mrow:first-child { padding-top: 0; }
+.files .mk {
+  font-size: var(--fs-12); color: var(--text-3); text-transform: uppercase;
+  letter-spacing: .04em; font-weight: 600;
+}
+.files .mv { font-size: var(--fs-13); color: var(--text); overflow-wrap: anywhere; }
+.files .mv code { font-size: var(--fs-12); }
+.files input.narrow { max-width: 180px; }
+.files pre { max-height: 560px; overflow: auto; margin: 0; }
+.files .hint { margin-top: 10px; font-size: var(--fs-12); color: var(--text-3); }
+.files .callout { margin: 16px 0 0; }
+.files .panel > header .meta { white-space: nowrap; }
+
+
 @media print {
   .side, .topbar, .ticker, .tabs, .actions { display: none !important; }
   .app { display: block; height: auto; }
