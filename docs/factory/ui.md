@@ -557,11 +557,18 @@ is scripted**:
 - **The index.** Built on first use, consulted by the wisdom stage: the shortlist
   is named in a `research` event with `source: index` and the tree hash.
 
-After `make simulate`, `/anatomy` reads 9 of 9, with counts instead of promises:
-30 tool calls evaluated, 20 governed calls, a dozen-plus memory entries recalled
-by ten research events, 276 files in the index. The run log says which half was
-scripted — "scripted stream: this run has no live agent" — because the agent is
-the part that is simulated and nothing else is.
+The runs themselves are committed — `evidence/runs/` is in git — so a fresh clone
+opens `/anatomy` and reads **8 of 9**, with counts instead of promises: 30 tool
+calls evaluated, 20 governed calls, 276 files in the index. The ninth is **Memory**,
+and it is `wired · never run` for a reason that is not a bug: the store it writes
+(`factory/memory/decisions.jsonl`) is gitignored, so a checkout has the runs that
+*recalled* memory and not the memory they recalled. `make simulate` on the machine
+writes the store, and the row turns over: **9 of 9**. That difference is the page
+working. It would be easy to commit a store and show 9 of 9 in a fresh clone; the
+number would then be a fact about a file rather than about a run.
+
+The run log says which half was scripted — "scripted stream: this run has no live
+agent" — because the agent is the part that is simulated and nothing else is.
 
 ## Reading files, and receiving them
 
