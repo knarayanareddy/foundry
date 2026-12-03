@@ -281,10 +281,17 @@ def main() -> int:
           "an unknown preference falls back to the default")
 
     print("\n== a soft navigation is answered with the same document ==")
+    # "3s ago" is a clock reading, not a shape: two requests a second apart will
+    # differ there and nowhere else, so the comparison normalises the clock and
+    # leaves every other byte alone.
+    def _same_clock(text: str) -> str:
+        return re.sub(r"\b\d+\s*(?:s|m|h|d|w)\s+ago\b", "AGO", text)
+
     for path in ("/runs", "/evidence", "/style"):
         plain = get(path)[1]
         soft = get(path, headers={"X-Foundry-Soft": "1"})[1]
-        check(soft == plain, f"GET {path} does not change shape for the client",
+        check(_same_clock(soft) == _same_clock(plain),
+              f"GET {path} does not change shape for the client",
               f"{len(soft)} vs {len(plain)} bytes")
 
     print("\n== a screen is never cached, and its stylesheet always is ==")

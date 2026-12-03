@@ -263,6 +263,22 @@ class AgentResult:
     prompt_sha: str = ""
 
 
+def tool_call_guard(policy):
+    """The tool-call PEP as `guard_stream`'s `on_call` — one implementation.
+
+    Deny returns the reason string and the stream stops; allow returns None.
+    The simulated session in `runner._tool_session` calls this same function, so
+    a scripted run and a live one cannot disagree about what the policy says.
+    """
+    def guard(name, args):
+        decision = policy.evaluate("tool_call", {"tool_name": name, "tool_args": args})
+        if decision.effect == "deny":
+            return ("; ".join(decision.reasons)
+                    or "no policy allows this tool call (deny by default)")
+        return None
+    return guard
+
+
 class AgentAdapter(Protocol):
     def wisdom(self, ticket_body: str, ticket_number: int,
                context: str = "") -> AgentResult: ...
@@ -560,15 +576,7 @@ class ClaudeAgent:
         # Observe-and-abort: the CLI executes its own tools, so the guard
         # stops the run on the offending call — it cannot pre-effect it.
         # (A true per-call PEP lands with the MCP server, plan G2c.)
-        on_call = None
-        if self.tool_policy is not None:
-            def on_call(name, args):  # noqa: F811 — deliberate redefinition guard
-                decision = self.tool_policy.evaluate(
-                    "tool_call", {"tool_name": name, "tool_args": args})
-                if decision.effect == "deny":
-                    return ("; ".join(decision.reasons)
-                            or "no policy allows this tool call (deny by default)")
-                return None
+        on_call = tool_call_guard(self.tool_policy) if self.tool_policy is not None else None
         with git_credentials_withheld(self.workdir, enabled=self.scrub_credentials):
             proc = self.popen(cmd, cwd=self.workdir, env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,

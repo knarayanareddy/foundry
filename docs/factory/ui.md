@@ -497,16 +497,19 @@ So the page is built from evidence rather than from the module list:
   changes with the text. `implement.md` ran in 26 runs, `investigate.md` in 44,
   `resolve-findings.md` in 18; `ci-failure.md` and `security.md` are read by
   nothing on this disk, and say so.
-- **Tool policy** — the denies in `factory/policy/tools.json`, and how many
-  `tool-policy` events the ledgers hold. Here: four denials, **zero events**,
-  because the simulated agent makes no tool calls. The row is honest about the
-  difference.
+- **Tool policy** — the denies in `factory/policy/tools.json`, how many tool calls
+  were evaluated, and how many went through the governed server. Four denials;
+  the calls are real events because a simulated run now drives the tool layer
+  (below).
 - **Memory** — the cross-run store at `factory/memory/decisions.jsonl`, its entries
-  by kind, and how many `research` events recalled it. Empty on this disk, so the
-  panel says "wired, and never written", names the switch (`--org-memory`), and
-  refuses to imply otherwise.
-- **Codebase index** — built or not, its tree hash, and whether a run consulted
-  it. Not built here: "switched off" is a state.
+  by kind, and how many `research` events recalled it with `source: memory`.
+  When the store is empty the panel says "wired, and never written", names the
+  switch (`--org-memory`), and refuses to imply otherwise; when it has entries it
+  shows them counted, kinds and all. The store is gitignored: what a run learned
+  on this machine is the machine's, and a simulated disposition is not a fact
+  about the repository.
+- **Codebase index** — built or not, its tree hash, file count, and how many
+  `research` events with `source: index` consulted it. "Switched off" is a state.
 - **Bridges** — the five connectors, with how many answered the last check.
 - **MCP** — two seams, each with the tools it actually publishes: the governed
   server the agent CLI is pointed at (`factory/runner/mcp.py`, five read-only or
@@ -515,11 +518,44 @@ So the page is built from evidence rather than from the module list:
   job).
 
 Four state words and no others: `ran`, `wired · never run`, `switched off`,
-`missing`. The header counts them — on this repository **6 of 9 parts have run**,
-with tool policy and memory wired-but-never-exercised and the index switched
-off — and the callout names the ones that have not, because a dashboard that
-turns "not measured" into a green tick is the thing this page was built to
-replace.
+`missing`. The header counts them, and the callout names whatever has not run,
+because a dashboard that turns "not measured" into a green tick is the thing this
+page was built to replace.
+
+### What a simulated run now exercises
+
+The first version of this page was uncomfortable reading: 6 of 9 parts had run.
+Tool policy, memory and the index were wired and unexercised, because the
+simulator's agent made no tool calls, wrote no memory and built no index — the
+loop's organs existed and nothing in the loop touched them.
+
+`simulate` now drives all three, and the point is that **only the agent's intent
+is scripted**:
+
+- **The tool-call guard.** A fixed stream-json sequence goes through the real
+  `guard_stream`, the real `LoopDetector` and the real policy engine — `Read`,
+  `Bash pytest` (allowed), `Bash git push` (denied by
+  `tools-deny-agent-push`) — and stops there, exactly as a live stream would.
+  Each call lands in the ledger as a `tool` event with its argument digest and
+  the rule that allowed or refused it.
+- **The governed MCP server.** `serve_stdio` is driven in-process with four
+  JSON-RPC messages: `initialize`, `ask_policy`, `list_ready_tickets`, and a tool
+  that does not exist (refused as an unknown name, never audited — the set is
+  closed). The server writes its own hash-chained `mcp-audit.jsonl`, and
+  `_finish` folds it into the ledger as `mcp_call` events, so the run's head hash
+  covers every governed call.
+- **Memory.** `--org-memory`-equivalent config on: the disposition is written at
+  finish with the run's ledger head, and the next run's wisdom stage recalls it
+  and injects it through `wrap_untrusted`. A test proves a poisoned summary stays
+  inside the markers.
+- **The index.** Built on first use, consulted by the wisdom stage: the shortlist
+  is named in a `research` event with `source: index` and the tree hash.
+
+After `make simulate`, `/anatomy` reads 9 of 9, with counts instead of promises:
+30 tool calls evaluated, 20 governed calls, a dozen-plus memory entries recalled
+by ten research events, 276 files in the index. The run log says which half was
+scripted — "scripted stream: this run has no live agent" — because the agent is
+the part that is simulated and nothing else is.
 
 ## Reading files, and receiving them
 

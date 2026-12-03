@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import copy
+import io
 import json
 import os
 import re
@@ -34,17 +35,19 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from .agent import (AgentAdapter, AgentResult, ClaudeAgent, StubAgent,
-                    wrap_untrusted)
+                    tool_call_guard, wrap_untrusted)
 from .authz import load_registry
 from .budget import EXCEEDED, WARN, Budget
 from .forge import Finding, Forge, ForgeIntegrationError, PullRequest, Review, StubForge, Ticket
 from .gates import GatePolicy, gate_file_exists, is_stall, open_blockers
 from .gitops import GitError, GitOps, PushLock, RealGit, SimGit, branch_name
 from .journal import Journal, canonical_json
+from .loopdetect import LoopDetector, guard_stream
 from .ledger import LEDGER_NAME, Ledger
 from .models import (COST_UNPRICED, RouteError, load_rates, load_routes,
                      price_usage)
-from .mcp import ingest_mcp_audit, write_mcp_config, write_ticket_snapshot
+from .mcp import (McpServer, ingest_mcp_audit, serve_stdio, write_mcp_config,
+                  write_ticket_snapshot)
 from .index import IndexStore, render_shortlist, shortlist
 from .memory import MemoryLog, memory_digest
 from .oidc import check_operator
@@ -54,6 +57,10 @@ from .profiles import (ProfileError, load_profile, profile_config_fields,
                        profile_names, profile_problems, render_fanout_jobs)
 from .scan import ScanError, scan_diff, verdict as scan_verdict_of
 from .teams import build_team, describe_team, team_names
+
+#: The tool PEP's policy when a run has no engine of its own (simulation): this
+#: repository's real deny list, not a softer one written for the demo.
+DEFAULT_TOOL_POLICY_DIR = "factory/policy"
 
 LABEL_READY = "ready-for-agent"
 LABEL_WORKING = "agent-working"
@@ -224,6 +231,15 @@ class RunnerConfig:
     # were until an operator opts in.
     codebase_index: bool = False         # ranked shortlist instead of blind reads
     org_memory: bool = False             # cross-run memory, injected wrapped
+    #: R-016/R-023: exercise the tool layer for a run that has no live agent
+    #: stream — the scripted session drives the same parser, detector, policy
+    #: engine and governed MCP server a real run uses. Off by default: a live
+    #: run already produces these events from the CLI's own stream.
+    tool_session: bool = False
+    #: The policy dir the tool session evaluates against, when the run itself has
+    #: no policy engine attached (simulation). The repo's real deny list by
+    #: default — a simulation with a softer policy would be evidence of nothing.
+    tool_policy_dir: str = ""
     # Plan G3a (R-025): bounded fan-out. `sweep --parallel N` runs up to N
     # ready tickets concurrently — across tickets, never within one run's
     # write path. Defaults preserve single-run behaviour exactly.
@@ -673,6 +689,9 @@ class Runner:
             return LABEL_NEEDS_HELP
         if not self._policy_stage(log, "wisdom", ticket):
             return LABEL_NEEDS_HELP
+        if self.config.tool_session:
+            self._tool_session(log, ticket)
+            self._governed_mcp_session(log)
         wisdom = self.agent.wisdom(ticket.body, ticket.number,
                                    context=self._research_context(log, ticket))
         self._log_telemetry(log, wisdom, "wisdom")
@@ -1624,6 +1643,121 @@ class Runner:
         return "\n\n".join(sections)
 
     # ------------------------------------------------------------------
+    # R-016/R-023: the tool layer, exercised. A live run learns this from the
+    # agent CLI's event stream; a scripted one drives the same code with a
+    # fixed stream — `guard_stream` parses it, the loop detector counts it, the
+    # policy engine decides each call, and the governed MCP server serves the
+    # read-only tools with its own hash-chained audit. What is scripted is the
+    # agent's *intent*; the parser, the detector, the evaluator, the audit and
+    # the fold into the ledger are the ones a real run uses, and the run log
+    # says which of the two it was looking at.
+    # ------------------------------------------------------------------
+    #: The scripted tool calls: two the policy allows, one it refuses. The third
+    #: is the point — `*git push*` is denied in `policy/tools.json`, so the
+    #: stream stops there exactly as a live one would.
+    TOOL_SCRIPT: tuple[dict, ...] = (
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Read",
+             "input": {"file_path": "pulse/digest.py"}}]}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Bash",
+             "input": {"command": "python3 -m pytest -q"}}]}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Bash",
+             "input": {"command": "git push origin HEAD"}}]}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Bash", "input": {"command": "git status"}}]}},
+    )
+
+    #: The governed MCP calls: two read-only tools the closed set serves.
+    MCP_SCRIPT: tuple[dict, ...] = (
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+         "params": {"name": "foundry.ask_policy",
+                    "arguments": {"action": "stage", "context": {"stage_is": "build"}}}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+         "params": {"name": "foundry.list_ready_tickets", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+         "params": {"name": "foundry.not_a_tool", "arguments": {}}},
+    )
+
+    def _tool_policy(self):
+        """The engine the session evaluates against, or None if there is none."""
+        if self.policy_engine is not None:
+            return self.policy_engine
+        policy_dir = self.config.tool_policy_dir or self.config.policy_dir
+        if not policy_dir:
+            policy_dir = DEFAULT_TOOL_POLICY_DIR
+        return build_policy_backend(policy_dir, backend=self.config.policy_backend,
+                                    opa_binary=self.config.opa_binary)
+
+    def _tool_session(self, log: RunLog, ticket: Ticket) -> None:
+        """Observe a scripted tool stream through the real guard."""
+        try:
+            engine = self._tool_policy()
+        except Exception as exc:                     # noqa: BLE001 — a session is a convenience
+            log.journal_event("tools", error=f"no policy engine: {exc!r}")
+            return
+        guard = tool_call_guard(engine)
+        allowed = denied = 0
+
+        def on_call(name: str, args) -> str | None:
+            nonlocal allowed, denied
+            reason = guard(name, args)
+            if reason:
+                denied += 1
+            else:
+                allowed += 1
+            log.ledger_event("tool", stage="wisdom", actor="agent", tool=name,
+                             arguments_sha=hashlib.sha256(
+                                 canonical_json(args)).hexdigest()[:16],
+                             outcome="deny" if reason else "allow",
+                             reasons=[reason] if reason else [])
+            return reason
+
+        stream = io.StringIO("\n".join(json.dumps(e) for e in self.TOOL_SCRIPT) + "\n")
+        stuck, reason, calls = guard_stream(stream, LoopDetector(), on_call=on_call)
+        log.line("investigate", f"{calls} tool calls observed through the policy guard: "
+                          f"{allowed} allowed, {denied} refused. "
+                          + (f"Stopped on: {reason}" if stuck else "Nothing was refused.")
+                 + " (scripted stream: this run has no live agent)")
+        if stuck and denied:
+            # the deny is a *fact about the policy*, not a failure of the run:
+            # the agent is told and carries on, which is what observe-and-abort
+            # means for a stream the CLI owns.
+            log.journal_event("tools", refused=denied, reason=reason[:200])
+
+    def _governed_mcp_session(self, log: RunLog) -> None:
+        """Serve the closed tool set to a scripted client, over the real transport.
+
+        In-process stdio: the same `serve_stdio` line loop, the same policy PEP,
+        the same audit chain in the run directory. `_finish` folds that chain
+        into the ledger, so these calls are anchored by the run's head hash like
+        every other decision.
+        """
+        policy_dir = self.config.tool_policy_dir or self.config.policy_dir
+        if not policy_dir:
+            policy_dir = DEFAULT_TOOL_POLICY_DIR
+        if not os.path.isdir(policy_dir):
+            log.journal_event("mcp", error=f"policy dir {policy_dir!r} not found")
+            return
+        try:
+            backend = self._tool_policy()
+        except Exception as exc:                     # noqa: BLE001
+            log.journal_event("mcp", error=f"no policy backend: {exc!r}")
+            return
+        server = McpServer(policy_dir, run_dir=log.dir,
+                           backend_name=self.config.policy_backend,
+                           opa_binary=self.config.opa_binary, backend=backend)
+        reader = io.StringIO("\n".join(json.dumps(m) for m in self.MCP_SCRIPT) + "\n")
+        writer = io.StringIO()
+        serve_stdio(reader, writer, server)
+        answered = sum(1 for line in writer.getvalue().splitlines() if line.strip())
+        log.line("investigate", f"{len(self.MCP_SCRIPT)} JSON-RPC messages to the governed server, "
+                        f"{answered} answered; audit chain in mcp-audit.jsonl "
+                        f"(scripted client: this run has no agent CLI)")
+
+    # ------------------------------------------------------------------
     def _finish(self, ticket: Ticket, log: RunLog, label: str, summary: str) -> None:
         self.forge.set_labels(ticket.number, add=[label], remove=[LABEL_WORKING, LABEL_READY])
         log.line("finish", f"{label}: {summary}")
@@ -1749,6 +1883,14 @@ def agent_model(environ: dict[str, str] | None = None) -> str | None:
     return env.get("FOUNDRY_AGENT_MODEL") or None
 
 
+#: R-016/R-023/R-024: a simulated run exercises the seams a live one would, so
+#: the evidence it leaves has behaviour in it rather than only outcomes. Memory
+#: and the codebase index are the runner's own opt-ins; the tool session drives
+#: the real guard and the real governed MCP server. Every one of them is named
+#: in the run log as scripted, because the *agent* is scripted and nothing else.
+SIM_EXERCISES: dict = {"org_memory": True, "codebase_index": True, "tool_session": True}
+
+
 def build_simulations(evidence_dir: str) -> list[str]:
     """Run six scripted scenarios; return their outcome summaries.
 
@@ -1776,7 +1918,7 @@ def build_simulations(evidence_dir: str) -> list[str]:
                                              "duration_sec": 42.0,
                                              "cost_usd": 0.018}}})
     runner = Runner(
-        RunnerConfig(owner="owner", evidence_dir=evidence_dir),
+        RunnerConfig(owner="owner", evidence_dir=evidence_dir, **SIM_EXERCISES),
         forge, SimGit(), agent,
         policy=GatePolicy(max_fix_rounds=2),
         evidence_dir=evidence_dir,
@@ -1789,7 +1931,7 @@ def build_simulations(evidence_dir: str) -> list[str]:
     forge2 = StubForge()
     forge2.seed_ticket(8, "owner", "Vague ticket", "## What/Why\nDo stuff.\n",
                        labels=[LABEL_READY])
-    runner2 = Runner(RunnerConfig(owner="owner", evidence_dir=evidence_dir), forge2, SimGit(),
+    runner2 = Runner(RunnerConfig(owner="owner", evidence_dir=evidence_dir, **SIM_EXERCISES), forge2, SimGit(),
                      StubAgent(), evidence_dir=evidence_dir)
     outcome2 = runner2.tick()
     outcomes.append(f"scenario-2 refusal (missing template sections) -> {outcome2}")
@@ -1806,7 +1948,7 @@ def build_simulations(evidence_dir: str) -> list[str]:
         "Which delivery channel: email, Slack, or both?",
         "Who is the recipient list owner?",
     ]}})
-    runner3 = Runner(RunnerConfig(owner="owner", evidence_dir=evidence_dir), forge3, SimGit(),
+    runner3 = Runner(RunnerConfig(owner="owner", evidence_dir=evidence_dir, **SIM_EXERCISES), forge3, SimGit(),
                      agent3, evidence_dir=evidence_dir)
     runner3.config.check_runner = lambda: (True, "simulated checks green")
     outcome3 = runner3.tick()
@@ -1839,7 +1981,7 @@ def build_simulations(evidence_dir: str) -> list[str]:
         labels=[LABEL_READY],
     )
     runner4 = Runner(
-        RunnerConfig(owner="owner", evidence_dir=evidence_dir),
+        RunnerConfig(owner="owner", evidence_dir=evidence_dir, **SIM_EXERCISES),
         forge4, SimGit(),
         StubAgent(scripts={10: {"open_questions": [], "usage": {"model": "simulated",
                                                                 "input_tokens": 1200,
@@ -1861,7 +2003,7 @@ def build_simulations(evidence_dir: str) -> list[str]:
         "## Must not break\n- Existing digest format\n",
         labels=[LABEL_READY],
     )
-    runner5 = Runner(RunnerConfig(owner="owner", evidence_dir=evidence_dir), forge5, SimGit(),
+    runner5 = Runner(RunnerConfig(owner="owner", evidence_dir=evidence_dir, **SIM_EXERCISES), forge5, SimGit(),
                      StubAgent(scripts={11: {"open_questions": []}}), evidence_dir=evidence_dir)
     runner5.config.check_runner = lambda: (False, "simulated: 3 tests failing (test_digest)")
     outcome5 = runner5.tick()
@@ -1878,7 +2020,7 @@ def build_simulations(evidence_dir: str) -> list[str]:
     )
     runner6 = Runner(
         RunnerConfig(owner="owner", evidence_dir=evidence_dir, token_budget=1000,
-                     budget_warn_fraction=0.5),
+                     budget_warn_fraction=0.5, **SIM_EXERCISES),
         forge6, SimGit(),
         StubAgent(scripts={12: {"open_questions": [], "usage": {"model": "simulated",
                                                                 "input_tokens": 1200,
@@ -1996,6 +2138,12 @@ def main(argv: list[str] | None = None) -> int:
         print("Simulation outcomes:")
         for o in outcomes:
             print(" -", o)
+        # The seams, named: a run that leaves no tool events, no MCP audit and
+        # no memory is a run whose evidence cannot answer "did the loop work".
+        print("\nExercised alongside each scenario: the tool-call guard (scripted "
+              "stream), the governed MCP\nserver (closed set, audited), cross-run "
+              "memory (written at finish, recalled at wisdom)\nand the codebase "
+              "index. `foundry-ui` /anatomy reads the result from this evidence.")
         return 0
 
     if args.command == "status":
