@@ -315,17 +315,18 @@ to `SIMPLE_SCREENS` or `SPECIAL_SCREENS` in `app.py`.
 | 07 | **Access** | members, roles, teams, OIDC presence, the files governance protects | - |
 | 08 | **Open a ticket** | a ticket the gate will accept, written here and held to its rule before it lands | - |
 | 09 | **Files** | what is actually on this machine, and what has been dropped into the inbox to receive | - |
-| 10 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | - |
-| 11 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
-| 12 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | - |
-| 13 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored | - |
-| 14 | **Review** | run the first-party pass on the branch, or paste any diff | - |
-| 15 | **Evidence** | every chain, verified before shown; sealed exports; G4 artifacts | Chains / Sealed & live / Decisions |
-| 16 | **Security** | secret patterns, the entropy rule, the allowlist, scan artifacts | Patterns / Allowlist / Scans |
-| 17 | **Setup** | nine steps from clone to working loop, each state checked on this request | - |
-| 18 | **Job log** | the registry of things a button may do, and the audit trail of what it did | - |
+| 10 | **Connectors** | what this console can actually reach — five rows, a measured verdict or an honest blank | - |
+| 11 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | - |
+| 12 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
+| 13 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | - |
+| 14 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored | - |
+| 15 | **Review** | run the first-party pass on the branch, or paste any diff | - |
+| 16 | **Evidence** | every chain, verified before shown; sealed exports; G4 artifacts | Chains / Sealed & live / Decisions |
+| 17 | **Security** | secret patterns, the entropy rule, the allowlist, scan artifacts | Patterns / Allowlist / Scans |
+| 18 | **Setup** | nine steps from clone to working loop, each state checked on this request | - |
+| 19 | **Job log** | the registry of things a button may do, and the audit trail of what it did | - |
 
-| 19 | **Design system** | every component in every state, drawn by the same functions the screens call | tabs / facets / buttons / chips, as samples |
+| 20 | **Design system** | every component in every state, drawn by the same functions the screens call | tabs / facets / buttons / chips, as samples |
 ## Why a run stopped, and what unblocks it
 
 The overview's second panel is not a chart of outcomes; it is a reading of the
@@ -527,6 +528,43 @@ filter: the page you were reading stays on screen while the next one arrives. A
 Download is the one link marked `data-hard`, because fetching a binary through the
 soft path would parse bytes as HTML and fall back to a reload.
 
+## What it can reach
+
+`/connectors` is the other half of the answer to "you cannot connect to anything
+if you cannot read a file": the reader says what is on the disk, this says what
+the disk can reach. Five rows — `github`, `model`, `osv`, `oidc`, `opa` — each
+with what it powers, what it needs (the CLI, the variables, by name), and the
+verdict of the last check.
+
+**The page dials nothing.** Every other screen in this console is a reading of
+local evidence; a screen that quietly opened a socket would take four seconds on
+a plane and fail on an air-gapped host. So the check is a **named job**
+(`connectors`), pressable from the page, with 2.5 s per connector, its own log
+under `/jobs`, and one line in the audit trail like every other write. The result
+is cached in `evidence/ui/connectors.json` with the time it was taken, and the
+page renders the cache.
+
+**Three states, and an admission.** Configured and reached (the row carries when
+and how many milliseconds), configured and not reached (the row carries the real
+error — `HTTP 401`, `URLError: <urlopen error …>`, the `gh` message — verbatim and
+escaped), and not configured (the row names the variable or binary that is
+missing, because "set an environment variable" is not an instruction). A
+connector nobody has checked says **never checked**. That fourth fact is the
+point: a panel that inferred "reachable" from a variable that happens to be set
+would be exactly the black box this screen exists to answer.
+
+**Nothing is checked that could not be.** A connector with no credential is not
+dialled at all — `test_web` asserts the list of URLs touched, so a missing
+`GH_TOKEN` means no `gh` process and no request. The one check that costs
+anything uses `GET /v1/models`, a listing rather than a completion, so a health
+check bills nothing.
+
+**The key is named, never shown.** The panel renders whether `ANTHROPIC_API_KEY`
+is set and never its value; the probe sends a key only to the endpoint that key
+belongs to, and the cached record holds the connector, the verdict, the error and
+the timing. A test puts a canary key in the environment and asserts it is in
+neither the page nor the cache.
+
 ## The write model
 
 The evidence server (`make dashboard`, port 8765) is read-only by construction.
@@ -553,6 +591,10 @@ three steps, not one:
    staging, the previous bytes are copied to `evidence/ui/backups/`, the file is
    written, and both hashes are audited. Any backup can be reverted, also
    audited.
+
+The console makes exactly one kind of outbound request, and only when a person
+presses **Check now** on `/connectors`: a named job, 2.5 s per connector, cached.
+Rendering a page never opens a socket.
 
 What the console will never do: merge, push, close a ticket, delete evidence, or
 run an arbitrary command. (It can delete a file it received into its own inbox —
@@ -646,7 +688,7 @@ requires it. On a real host, pass `--host 127.0.0.1` unless the edge is in front
 
 ## Testing
 
-`factory/test/test_web.py`, 171 tests, and most of them are about refusal:
+`factory/test/test_web.py`, 185 tests, and most of them are about refusal:
 
 - every screen is balanced HTML, non-trivial, never double-escapes a component,
   and lights up exactly one rail item;
@@ -683,7 +725,7 @@ afterwards, and then proves the refusals still refuse: 403 without the guard
 header, 403 cross-origin, 404 for an unknown screen, run, policy file or job,
 405 for PUT/DELETE/PATCH, 400 for an unlisted job parameter, 404 for traversal
 under `/evidence/` and in `?file=`. It also asserts that screens and the API
-agree on how many runs exist. Every page is also required to carry the same session row between the top bar and the page, and the runs table to pin its head and name each row. Current score: **2618 checks, 0 failures.**
+agree on how many runs exist. Every page is also required to carry the same session row between the top bar and the page, and the runs table to pin its head and name each row. Current score: **2656 checks, 0 failures.**
 
 What it found, and what changed because of it:
 

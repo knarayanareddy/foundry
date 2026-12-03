@@ -20,6 +20,7 @@ from html.parser import HTMLParser
 
 from factory.web import (app, components, data, jobs, mapdata, markdown, policyedit,
                          registry, screens_map)
+from factory.web import connectors as connectors_mod
 from factory.web import fmt as fmt_mod
 from factory.web import (screens, screens_files, screens_intake, screens_ops,
                          screens_proof, screens_setup)
@@ -1182,6 +1183,189 @@ class FilesTests(unittest.TestCase):
         self.assertIn("files", app.SERVED_SCREENS)
         _, _, body = self.call("/deck")
         self.assertIn('href="/files"', body)
+
+
+class ConnectorTests(unittest.TestCase):
+    """What the console can reach: a verdict it measured, or an honest blank.
+
+    The panel is only worth having if it never infers. So the tests are about the
+    three refusals to guess — a variable that is set but unprobed, a check that
+    failed with an error worth reading, and a key that must not appear on the
+    page — plus the probe itself, driven with a stubbed network so `make ci` never
+    dials out.
+    """
+
+    CANARY = "sk-canary-do-not-render-1234"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(cls.root, "evidence", "runs"))
+        cls.server = app.FoundryServer("127.0.0.1", 0, cls.root, quiet=True)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+        shutil.rmtree(cls.root, True)
+
+    def setUp(self) -> None:
+        cache = connectors_mod.cache_path(self.root)
+        if os.path.exists(cache):
+            os.remove(cache)
+        self._env = dict(os.environ)
+        for name in ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY",
+                     "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+                     "OPENAI_API_KEY", "OIDC_ISSUER", "FOUNDRY_OIDC_ISSUER"):
+            os.environ.pop(name, None)
+
+    def tearDown(self) -> None:
+        os.environ.clear()
+        os.environ.update(self._env)
+
+    def get(self, path: str) -> tuple[int, str]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        try:
+            conn.request("GET", path)
+            resp = conn.getresponse()
+            return resp.status, resp.read().decode("utf-8", "replace")
+        finally:
+            conn.close()
+
+    def cache(self, payload: dict) -> None:
+        connectors_mod.write_cache(self.root, payload)
+
+    # -- the panel refuses to invent -------------------------------------
+    def test_every_connector_the_runner_has_is_a_row(self) -> None:
+        code, body = self.get("/connectors")
+        self.assertEqual(code, 200)
+        for connector in connectors_mod.CONNECTORS:
+            with self.subTest(connector=connector["id"]):
+                self.assertIn(connector["label"], body)
+
+    def test_a_configured_connector_nobody_checked_says_so(self) -> None:
+        os.environ["GH_TOKEN"] = "ghp-not-a-real-token"
+        _, body = self.get("/connectors")
+        self.assertIn("never checked", body)
+        self.assertIn("Never checked on this machine", body)
+        self.assertNotIn("reachable<", body)
+
+    def test_a_missing_variable_is_named_not_described(self) -> None:
+        _, body = self.get("/connectors")
+        self.assertIn("not configured", body)
+        self.assertIn("GH_TOKEN", body)
+        self.assertIn("OIDC_ISSUER", body)
+
+    def test_a_cached_failure_is_shown_in_its_own_words(self) -> None:
+        self.cache({"checked_at": "2026-12-03T10:00:00+00:00",
+                    "checks": {"osv": {"state": "unreachable",
+                                       "detail": "URLError: <urlopen error TLS closed>",
+                                       "how": "one query", "ms": 36}}})
+        _, body = self.get("/connectors")
+        self.assertIn("unreachable", body)
+        self.assertIn("URLError: &lt;urlopen error TLS closed&gt;", body)
+        self.assertNotIn("<urlopen", body, "the error is escaped, not injected")
+
+    def test_a_cached_success_carries_the_time_it_took(self) -> None:
+        os.environ["GH_TOKEN"] = "ghp-not-a-real-token"
+        self.cache({"checked_at": "2026-12-03T10:00:00+00:00",
+                    "checks": {"github": {"state": "ok", "detail": "the API answered",
+                                          "how": "gh api", "ms": 361}}})
+        _, body = self.get("/connectors")
+        self.assertIn("reachable", body)
+        self.assertIn("361 ms", body)
+
+    def test_a_key_in_the_environment_is_never_rendered(self) -> None:
+        os.environ["ANTHROPIC_API_KEY"] = self.CANARY
+        _, body = self.get("/connectors")
+        self.assertNotIn(self.CANARY, body)
+        self.assertIn("ANTHROPIC_API_KEY", body, "the name is shown, the value is not")
+
+    def test_the_page_says_it_dialled_nothing(self) -> None:
+        _, body = self.get("/connectors")
+        self.assertIn("This page dialled nothing", body)
+        self.assertIn('data-job="connectors"', body)
+
+    # -- the probe -------------------------------------------------------
+    def test_the_probe_covers_every_connector_and_caches_the_answer(self) -> None:
+        seen = []
+
+        def fake_http(url, data=None, headers=None, timeout=0):
+            seen.append((url, dict(headers or {})))
+            return True, "HTTP 200"
+
+        def fake_run(argv, timeout=0):
+            seen.append((argv, {}))
+            return True, "exit 0"
+
+        os.environ["GH_TOKEN"] = "ghp-not-a-real-token"
+        os.environ["ANTHROPIC_API_KEY"] = self.CANARY
+        os.environ["OIDC_ISSUER"] = "https://idp.example"
+        result = connectors_mod.probe(self.root, http=fake_http, run=fake_run,
+                                      which=lambda name: f"/usr/bin/{name}")
+        self.assertEqual(set(result["checks"]), {c["id"] for c in connectors_mod.CONNECTORS})
+        self.assertTrue(result["checked_at"])
+        on_disk = connectors_mod.read_cache(self.root)
+        self.assertEqual(on_disk["checks"], result["checks"])
+        self.assertTrue(any("api.osv.dev" in str(url) for url, _ in seen))
+
+    def test_the_probe_never_writes_a_credential_to_the_cache(self) -> None:
+        os.environ["ANTHROPIC_API_KEY"] = self.CANARY
+        os.environ["GH_TOKEN"] = self.CANARY
+        connectors_mod.probe(self.root, http=lambda *a, **k: (True, "HTTP 200"),
+                             run=lambda *a, **k: (True, "exit 0"),
+                             which=lambda name: f"/usr/bin/{name}")
+        raw = open(connectors_mod.cache_path(self.root), encoding="utf-8").read()
+        self.assertNotIn(self.CANARY, raw)
+
+    def test_only_a_configured_connector_is_dialled(self) -> None:
+        """OSV needs no credential, so it is always asked. The other four need
+        one, and with none set the probe must not touch the network for them."""
+        asked = []
+
+        def fake_http(url, **kwargs):
+            asked.append(url)
+            return True, "HTTP 200"
+
+        connectors_mod.probe(self.root, http=fake_http,
+                             run=lambda *a, **k: (True, "exit 0"),
+                             which=lambda name: "")
+        self.assertEqual(asked, ["https://api.osv.dev/v1/query"])
+
+    def test_an_unconfigured_connector_is_never_spawned(self) -> None:
+        spawned = []
+        connectors_mod.probe(self.root, http=lambda *a, **k: (True, "HTTP 200"),
+                             run=lambda argv, timeout=0: (spawned.append(argv), (True, "x"))[1],
+                             which=lambda name: "")
+        self.assertEqual(spawned, [], "no gh and no opa on PATH means no process")
+
+    def test_a_failure_is_recorded_with_the_exception_s_own_words(self) -> None:
+        def boom(url, **kwargs):
+            raise OSError("connection refused by test")
+
+        os.environ["OIDC_ISSUER"] = "https://idp.example"
+        result = connectors_mod.probe(self.root, http=boom,
+                                      run=lambda *a, **k: (True, "exit 0"),
+                                      which=lambda name: f"/usr/bin/{name}")
+        row = result["checks"]["oidc"]
+        self.assertEqual(row["state"], "unreachable")
+        self.assertIn("connection refused by test", row["detail"])
+
+    def test_the_probe_is_a_named_job_like_every_other_write(self) -> None:
+        self.assertIn("connectors", jobs.SPECS_BY_NAME)
+        spec = jobs.SPECS_BY_NAME["connectors"]
+        self.assertIn("factory.web.connectors", " ".join(spec.argv))
+        self.assertFalse(spec.mutating, "a check changes no evidence but its own cache")
+
+    def test_the_screen_is_in_the_registry_and_the_rail(self) -> None:
+        self.assertIn("connectors", registry.slugs())
+        self.assertIn("connectors", app.SERVED_SCREENS)
+        _, body = self.get("/deck")
+        self.assertIn('href="/connectors"', body)
 
 
 class FilesOffTests(unittest.TestCase):
