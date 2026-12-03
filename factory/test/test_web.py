@@ -23,7 +23,7 @@ from factory.web import (app, components, data, jobs, mapdata, markdown, policye
 from factory.web import connectors as connectors_mod
 from factory.web import fmt as fmt_mod
 from factory.web import (screens, screens_files, screens_intake, screens_ops,
-                         screens_proof, screens_setup)
+                         screens_proof, screens_setup, screens_stack)
 
 ROOT = os.path.abspath(".")
 
@@ -1183,6 +1183,147 @@ class FilesTests(unittest.TestCase):
         self.assertIn("files", app.SERVED_SCREENS)
         _, _, body = self.call("/deck")
         self.assertIn('href="/files"', body)
+
+
+class AnatomyTests(unittest.TestCase):
+    """The parts panel: a claim and a behaviour are different rows.
+
+    Every assertion here is about the difference. A fixture root is built twice —
+    once with evidence of a part having run, once without — and the screen must
+    say the two different things.
+    """
+
+    def root(self) -> str:
+        base = tempfile.mkdtemp()
+        os.makedirs(os.path.join(base, "evidence", "runs"))
+        for name in ("playbooks", "rules", "gates", "policy"):
+            os.makedirs(os.path.join(base, "factory", name))
+        return base
+
+    def run_state(self, base: str, name: str, prompts: dict | None = None) -> None:
+        path = os.path.join(base, "evidence", "runs", name)
+        os.makedirs(path)
+        with open(os.path.join(path, "state.json"), "w", encoding="utf-8") as fh:
+            json.dump({"run_id": name, "prompts": prompts or {}}, fh)
+
+    def playbook(self, base: str, name: str, text: str = "# A skill\n\nread me\n") -> None:
+        with open(os.path.join(base, "factory", "playbooks", name), "w",
+                  encoding="utf-8") as fh:
+            fh.write(text)
+
+    def tearDown(self) -> None:
+        for base in getattr(self, "_made", []):
+            shutil.rmtree(base, True)
+
+    def make(self) -> str:
+        base = self.root()
+        self._made = getattr(self, "_made", []) + [base]
+        return base
+
+    # -- a part is not exercised until evidence says so -------------------
+    def test_a_skill_with_no_prompt_hash_is_wired_not_ran(self) -> None:
+        base = self.make()
+        self.playbook(base, "implement.md")
+        self.run_state(base, "run-1", {"wisdom": "aaa"})
+        rows = {s["name"]: s for s in screens_stack.skills(base)}
+        self.assertEqual(rows["implement.md"]["runs"], 0)
+        self.assertEqual(rows["implement.md"]["state"], "wired")
+
+    def test_a_prompt_hash_makes_the_skill_ran(self) -> None:
+        base = self.make()
+        self.playbook(base, "implement.md")
+        self.run_state(base, "run-1", {"build": "bbb"})
+        rows = {s["name"]: s for s in screens_stack.skills(base)}
+        self.assertEqual(rows["implement.md"]["runs"], 1)
+        self.assertEqual(rows["implement.md"]["state"], "exercised")
+
+    def test_a_fix_round_counts_for_the_findings_playbook(self) -> None:
+        base = self.make()
+        self.playbook(base, "resolve-findings.md")
+        self.run_state(base, "run-1", {"fix_round_2": "ccc"})
+        rows = {s["name"]: s for s in screens_stack.skills(base)}
+        self.assertEqual(rows["resolve-findings.md"]["runs"], 1)
+
+    def test_memory_that_does_not_exist_says_so_in_plain_words(self) -> None:
+        base = self.make()
+        mem = screens_stack.memory(base)
+        self.assertEqual((mem["entries"], mem["state"]), (0, "wired"))
+        self.assertIn("never written on this disk",
+                      screens_stack._memory_sentence(mem))
+
+    def test_memory_with_entries_counts_them_and_their_kinds(self) -> None:
+        base = self.make()
+        os.makedirs(os.path.join(base, "factory", "memory"))
+        path = os.path.join(base, "factory", "memory", "decisions.jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            for kind in ("disposition", "disposition", "gate"):
+                fh.write(json.dumps({"kind": kind, "ts": "2026-12-03T10:00:00+00:00"}) + "\n")
+        mem = screens_stack.memory(base)
+        self.assertEqual(mem["entries"], 3)
+        self.assertEqual(mem["kinds"], {"disposition": 2, "gate": 1})
+        self.assertEqual(mem["state"], "exercised")
+        self.assertIn("3 entries", screens_stack._memory_sentence(mem))
+
+    def test_the_index_is_off_until_it_is_built(self) -> None:
+        base = self.make()
+        self.assertEqual(screens_stack.index_state(base)["state"], "off")
+        self.assertIn("Not built on this disk",
+                      screens_stack._index_sentence(screens_stack.index_state(base)))
+        os.makedirs(os.path.join(base, "factory", ".index"))
+        with open(os.path.join(base, "factory", ".index", "index.json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump({"files": {"a.py": 1}, "tree_hash": "deadbeefcafe"}, fh)
+        built = screens_stack.index_state(base)
+        self.assertTrue(built["built"])
+        self.assertEqual(built["files"], 1)
+
+    def test_the_tool_policy_is_read_not_assumed(self) -> None:
+        base = self.make()
+        with open(os.path.join(base, "factory", "policy", "tools.json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump({"policies": [
+                {"id": "allow-all", "effect": "allow", "when": {}, "reasons": ["x"]},
+                {"id": "deny-push", "effect": "deny",
+                 "when": {"tool_is": "Bash", "tool_args_match": "*git push*"},
+                 "reasons": ["the agent must not push"]}]}, fh)
+        tact = screens_stack.tool_policy(base)
+        self.assertEqual(tact["allows"], 1)
+        self.assertEqual([d["id"] for d in tact["denies"]], ["deny-push"])
+        self.assertEqual(tact["denies"][0]["match"], "*git push*")
+
+    def test_the_two_mcp_servers_publish_their_own_tools(self) -> None:
+        servers = {s["id"]: s for s in screens_stack.mcp_servers(ROOT)}
+        self.assertEqual(servers["governed"]["tools"],
+                         ["foundry.verify_ledger", "foundry.ask_policy",
+                          "foundry.list_ready_tickets", "foundry.read_run_evidence",
+                          "foundry.index_search"])
+        self.assertIn("foundry_job_start", servers["external"]["tools"])
+
+    def test_a_part_with_no_evidence_is_named_in_the_callout(self) -> None:
+        base = self.make()
+        html = screens_stack.anatomy(base)
+        states = screens_stack._summary(base)
+        idle = [r["part"] for r in states["idle"]]
+        self.assertTrue(idle, "an empty root has parts that have not run")
+        for part in idle:
+            with self.subTest(part=part):
+                self.assertIn(part, html)
+
+    def test_every_state_is_one_of_four_words(self) -> None:
+        html = screens_stack.anatomy(ROOT)
+        found = set(re.findall(r'<span class="tag (?:ok|warn|bad|plain)"><span '
+                               r'class="dot"></span>([^<]+)</span>', html))
+        self.assertTrue(found)
+        self.assertLessEqual(found, {"ran", "wired · never run", "switched off", "missing"})
+
+    def test_the_screen_is_balanced_and_in_the_registry(self) -> None:
+        html = components.page("anatomy", screens_stack.anatomy(ROOT))
+        balance = _Balance()
+        balance.feed(html)
+        self.assertEqual(balance.problems, [])
+        self.assertEqual(balance.stack, [], "every element closed")
+        self.assertIn("anatomy", registry.slugs())
+        self.assertIn("anatomy", app.SERVED_SCREENS)
 
 
 class ConnectorTests(unittest.TestCase):

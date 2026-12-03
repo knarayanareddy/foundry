@@ -49,6 +49,7 @@ _PATHS = {
     "plus": "M12 5v14M5 12h14",
     "files": "M4 6h5l2 2h9v10H4zM8 13h8",
     "plug": "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
+    "anatomy": "M12 3v4M12 17v4M3 12h4M17 12h4M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6",
 }
 
 #: The rail. Order, labels, icons and grouping come from `registry`, so the

@@ -310,23 +310,24 @@ to `SIMPLE_SCREENS` or `SPECIAL_SCREENS` in `app.py`.
 | 03 | **Runs** | every run on disk | All runs / Agent-done / Needs a human / No chain |
 | 03·1 | **Run detail** | one run, verified | Trace / Artifacts / Ledger / Budget |
 | 04 | **Tickets** | which tickets have evidence, and why this is *not* the forge queue | - |
-| 05 | **Quality gate** | the contract: what blocks "done", what is flagged, which dispositions clear a finding | - |
-| 06 | **Policy** | admission, budget, paths, stages, tools, read, stage, diff, apply, revert | file switcher on the editor |
-| 07 | **Access** | members, roles, teams, OIDC presence, the files governance protects | - |
-| 08 | **Open a ticket** | a ticket the gate will accept, written here and held to its rule before it lands | - |
-| 09 | **Files** | what is actually on this machine, and what has been dropped into the inbox to receive | - |
-| 10 | **Connectors** | what this console can actually reach — five rows, a measured verdict or an honest blank | - |
-| 11 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | - |
-| 12 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
-| 13 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | - |
-| 14 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored | - |
-| 15 | **Review** | run the first-party pass on the branch, or paste any diff | - |
-| 16 | **Evidence** | every chain, verified before shown; sealed exports; G4 artifacts | Chains / Sealed & live / Decisions |
-| 17 | **Security** | secret patterns, the entropy rule, the allowlist, scan artifacts | Patterns / Allowlist / Scans |
-| 18 | **Setup** | nine steps from clone to working loop, each state checked on this request | - |
-| 19 | **Job log** | the registry of things a button may do, and the audit trail of what it did | - |
+| 05 | **Anatomy** | what the loop is made of — skills, rules, tool policy, memory, index, bridges, gates, evals — and which of those have actually run | - |
+| 06 | **Quality gate** | the contract: what blocks "done", what is flagged, which dispositions clear a finding | - |
+| 07 | **Policy** | admission, budget, paths, stages, tools, read, stage, diff, apply, revert | file switcher on the editor |
+| 08 | **Access** | members, roles, teams, OIDC presence, the files governance protects | - |
+| 09 | **Open a ticket** | a ticket the gate will accept, written here and held to its rule before it lands | - |
+| 10 | **Files** | what is actually on this machine, and what has been dropped into the inbox to receive | - |
+| 11 | **Connectors** | what this console can actually reach — five rows, a measured verdict or an honest blank | - |
+| 12 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | - |
+| 13 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
+| 14 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | - |
+| 15 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored | - |
+| 16 | **Review** | run the first-party pass on the branch, or paste any diff | - |
+| 17 | **Evidence** | every chain, verified before shown; sealed exports; G4 artifacts | Chains / Sealed & live / Decisions |
+| 18 | **Security** | secret patterns, the entropy rule, the allowlist, scan artifacts | Patterns / Allowlist / Scans |
+| 19 | **Setup** | nine steps from clone to working loop, each state checked on this request | - |
+| 20 | **Job log** | the registry of things a button may do, and the audit trail of what it did | - |
 
-| 20 | **Design system** | every component in every state, drawn by the same functions the screens call | tabs / facets / buttons / chips, as samples |
+| 21 | **Design system** | every component in every state, drawn by the same functions the screens call | tabs / facets / buttons / chips, as samples |
 ## Why a run stopped, and what unblocks it
 
 The overview's second panel is not a chart of outcomes; it is a reading of the
@@ -476,6 +477,49 @@ ticket**, and the console had no way to make one.
   from, so a revert knows where to put the bytes back. Today the whitelist is
   `factory/policy/*.json` and `tickets/ticket-*.md`; the next two entries are the
   provider profile and a local secrets file, write-only.
+
+## Anatomy: the parts, and which of them have run
+
+The question a console cannot bluff: *is this hollow?* Every serious factory has
+the same organs — skills the agent reads, a tool layer it cannot bypass, memory
+that outlives a run, an index so it does not read the tree blind, bridges to the
+outside, an MCP seam, a gate, evals. `/anatomy` lists them and, for each, says
+where it lives, what the evidence says, and whether that is a **claim** or
+**behaviour**.
+
+The distinction is the design. A part that exists in `factory/` and has never
+appeared in `evidence/` is wired; a part whose events are in the ledgers has run.
+So the page is built from evidence rather than from the module list:
+
+- **Skills** — every playbook in `factory/playbooks/`, with the stage that reads
+  it and how many runs hashed *that stage's prompt*. The hash in
+  `state.json.prompts` is the proof the text was in the prompt, because the digest
+  changes with the text. `implement.md` ran in 26 runs, `investigate.md` in 44,
+  `resolve-findings.md` in 18; `ci-failure.md` and `security.md` are read by
+  nothing on this disk, and say so.
+- **Tool policy** — the denies in `factory/policy/tools.json`, and how many
+  `tool-policy` events the ledgers hold. Here: four denials, **zero events**,
+  because the simulated agent makes no tool calls. The row is honest about the
+  difference.
+- **Memory** — the cross-run store at `factory/memory/decisions.jsonl`, its entries
+  by kind, and how many `research` events recalled it. Empty on this disk, so the
+  panel says "wired, and never written", names the switch (`--org-memory`), and
+  refuses to imply otherwise.
+- **Codebase index** — built or not, its tree hash, and whether a run consulted
+  it. Not built here: "switched off" is a state.
+- **Bridges** — the five connectors, with how many answered the last check.
+- **MCP** — two seams, each with the tools it actually publishes: the governed
+  server the agent CLI is pointed at (`factory/runner/mcp.py`, five read-only or
+  policy-gated tools, every call audited) and the Foundry server a desktop
+  assistant talks to (`factory/mcp.py`, nine tools, one of which starts a named
+  job).
+
+Four state words and no others: `ran`, `wired · never run`, `switched off`,
+`missing`. The header counts them — on this repository **6 of 9 parts have run**,
+with tool policy and memory wired-but-never-exercised and the index switched
+off — and the callout names the ones that have not, because a dashboard that
+turns "not measured" into a green tick is the thing this page was built to
+replace.
 
 ## Reading files, and receiving them
 
@@ -688,7 +732,7 @@ requires it. On a real host, pass `--host 127.0.0.1` unless the edge is in front
 
 ## Testing
 
-`factory/test/test_web.py`, 185 tests, and most of them are about refusal:
+`factory/test/test_web.py`, 196 tests, and most of them are about refusal:
 
 - every screen is balanced HTML, non-trivial, never double-escapes a component,
   and lights up exactly one rail item;
@@ -725,7 +769,7 @@ afterwards, and then proves the refusals still refuse: 403 without the guard
 header, 403 cross-origin, 404 for an unknown screen, run, policy file or job,
 405 for PUT/DELETE/PATCH, 400 for an unlisted job parameter, 404 for traversal
 under `/evidence/` and in `?file=`. It also asserts that screens and the API
-agree on how many runs exist. Every page is also required to carry the same session row between the top bar and the page, and the runs table to pin its head and name each row. Current score: **2656 checks, 0 failures.**
+agree on how many runs exist. Every page is also required to carry the same session row between the top bar and the page, and the runs table to pin its head and name each row. Current score: **2696 checks, 0 failures.**
 
 What it found, and what changed because of it:
 
