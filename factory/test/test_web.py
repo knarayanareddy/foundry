@@ -20,6 +20,7 @@ from html.parser import HTMLParser
 
 from factory.web import (app, components, data, jobs, mapdata, markdown, policyedit,
                          registry, screens_map)
+from factory import secrets as secrets_mod
 from factory.web import connectors as connectors_mod
 from factory.web import fmt as fmt_mod
 from factory.web import (screens, screens_files, screens_intake, screens_ops,
@@ -1220,6 +1221,36 @@ class AnatomyTests(unittest.TestCase):
         self._made = getattr(self, "_made", []) + [base]
         return base
 
+    # -- every row is one click from its own evidence ---------------------
+    def test_every_part_links_to_the_place_it_was_read_from(self) -> None:
+        base = self.make()
+        rows = {r["part"]: r for r in screens_stack.parts(base)}
+        self.assertEqual(len(rows), 9)
+        for name, row in rows.items():
+            with self.subTest(part=name):
+                self.assertTrue(row["href"].startswith("/"), row["href"])
+                self.assertNotIn("//", row["href"][1:], "an internal path, not a URL")
+        self.assertEqual(rows["Tool policy"]["href"], "/policy?file=tools.json")
+        self.assertEqual(rows["Bridges"]["href"], "/connectors")
+        self.assertEqual(rows["Runs"]["href"], "/runs")
+        # the two that live in stores rather than screens open in the reader,
+        # by absolute path, because that is what the reader takes
+        for name, tail in (("Memory", "factory/memory/decisions.jsonl"),
+                           ("Codebase index", "factory/.index/index.json")):
+            href = rows[name]["href"]
+            self.assertTrue(href.startswith("/files?path="), href)
+            path = urllib.parse.unquote(href.split("path=", 1)[1])
+            self.assertTrue(os.path.isabs(path), path)
+            self.assertTrue(path.endswith(tail), path)
+            self.assertTrue(path.startswith(os.path.realpath(base)), path)
+
+    def test_the_page_renders_those_links_as_links(self) -> None:
+        base = self.make()
+        page = screens_stack.anatomy(base)
+        for row in screens_stack.parts(base):
+            self.assertIn(f'href="{row["href"]}"', page)
+        self.assertIn("Every path is a link", page)
+
     # -- a part is not exercised until evidence says so -------------------
     def test_a_skill_with_no_prompt_hash_is_wired_not_ran(self) -> None:
         base = self.make()
@@ -1324,6 +1355,225 @@ class AnatomyTests(unittest.TestCase):
         self.assertEqual(balance.stack, [], "every element closed")
         self.assertIn("anatomy", registry.slugs())
         self.assertIn("anatomy", app.SERVED_SCREENS)
+
+
+class SecretsTests(unittest.TestCase):
+    """The secrets file: write-only, 0600, named once, and never read back.
+
+    Every test here is about what the *page* cannot learn. The file on disk is
+    the product; the console's job is to accept one value and then forget it.
+    """
+
+    #: Distinctive enough to grep for, and deliberately not key-shaped: the
+    #: repo's own secret scanner blocks a diff that contains a `sk-…` literal,
+    #: which is the rule working. A fixture the scanner ignores keeps the
+    #: signal where it belongs.
+    CANARY = "canary-9f3a1c7e2b4d6a8c"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(cls.root, "evidence", "runs"))
+        cls.server = app.FoundryServer("127.0.0.1", 0, cls.root, quiet=True)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+        shutil.rmtree(cls.root, True)
+
+    def setUp(self) -> None:
+        for name in ("secrets.local.json", "evidence/ui/audit.jsonl"):
+            path = os.path.join(self.root, name)
+            if os.path.exists(path):
+                os.remove(path)
+        self._env = dict(os.environ)
+        for name in secrets_mod.NAMES:
+            os.environ.pop(name, None)
+
+    def tearDown(self) -> None:
+        os.environ.clear()
+        os.environ.update(self._env)
+
+    def call(self, path, method="GET", form=None, origin="http://127.0.0.1"):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        headers = {}
+        body = None
+        if form is not None:
+            body = urllib.parse.urlencode(form)
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        if origin:
+            headers["Origin"] = f"{origin}:{self.port}"
+        try:
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            return (resp.status, resp.getheader("Location") or "",
+                    resp.read().decode("utf-8", "replace"))
+        finally:
+            conn.close()
+
+    def path(self) -> str:
+        return os.path.join(self.root, "secrets.local.json")
+
+    def audit_lines(self) -> list[dict]:
+        path = os.path.join(self.root, "evidence/ui/audit.jsonl")
+        if not os.path.exists(path):
+            return []
+        with open(path, encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+
+    # -- writing ---------------------------------------------------------
+    def test_a_value_lands_at_0600_and_the_page_never_sees_it(self) -> None:
+        code, where, body = self.call("/secrets", "POST",
+                                      {"ui": "1", "name": "ANTHROPIC_API_KEY",
+                                       "value": self.CANARY})
+        self.assertEqual(code, 303)
+        self.assertIn("notice=", where)
+        self.assertNotIn(self.CANARY, body, "the reply does not echo the value")
+        self.assertNotIn(self.CANARY, where, "nor does the redirect")
+        self.assertEqual(os.stat(self.path()).st_mode & 0o777, 0o600)
+        _, _, page = self.call("/connectors")
+        self.assertNotIn(self.CANARY, page, "the panel shows the name, never the value")
+        self.assertIn("ANTHROPIC_API_KEY", page)
+        self.assertIn(f"{len(self.CANARY)} bytes", page)
+
+    def test_one_write_is_one_audit_line_without_the_value(self) -> None:
+        self.call("/secrets", "POST",
+                  {"ui": "1", "name": "GH_TOKEN", "value": self.CANARY})
+        lines = [e for e in self.audit_lines() if e.get("event") == "secret.set"]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["name"], "GH_TOKEN")
+        self.assertNotIn(self.CANARY, json.dumps(lines))
+
+    def test_a_second_write_replaces_rather_than_appends(self) -> None:
+        self.call("/secrets", "POST", {"ui": "1", "name": "GH_TOKEN", "value": "one"})
+        self.call("/secrets", "POST", {"ui": "1", "name": "GH_TOKEN", "value": "two"})
+        with open(self.path(), encoding="utf-8") as fh:
+            data = json.load(fh)
+        self.assertEqual(list(data), ["GH_TOKEN"])
+        self.assertEqual(len(data["GH_TOKEN"]["value"]), 3)
+
+    def test_a_name_outside_the_set_is_refused_by_name(self) -> None:
+        code, where, _ = self.call("/secrets", "POST",
+                                   {"ui": "1", "name": "MY_OWN_SECRET", "value": "x"})
+        self.assertEqual(code, 303)
+        self.assertIn("error=", where)
+        self.assertFalse(os.path.exists(self.path()))
+
+    def test_an_empty_value_is_refused(self) -> None:
+        code, where, _ = self.call("/secrets", "POST",
+                                   {"ui": "1", "name": "GH_TOKEN", "value": "   "})
+        self.assertEqual(code, 303)
+        self.assertIn("error=", where)
+        self.assertFalse(os.path.exists(self.path()))
+
+    def test_a_write_without_the_form_marker_or_origin_is_refused(self) -> None:
+        code, _, _ = self.call("/secrets", "POST",
+                               {"name": "GH_TOKEN", "value": "x"}, origin="")
+        self.assertEqual(code, 403)
+        code, _, _ = self.call("/secrets", "POST", {"name": "GH_TOKEN", "value": "x"})
+        self.assertEqual(code, 303)
+        self.assertFalse(os.path.exists(self.path()))
+
+    def test_forget_removes_the_name_and_is_audited(self) -> None:
+        self.call("/secrets", "POST", {"ui": "1", "name": "GH_TOKEN", "value": "x"})
+        code, where, _ = self.call("/secrets", "POST",
+                                   {"ui": "1", "forget": "1", "name": "GH_TOKEN"})
+        self.assertEqual(code, 303)
+        self.assertFalse(os.path.exists(self.path()), "the last key takes the file with it")
+        events = [e for e in self.audit_lines() if e.get("event") == "secret.forget"]
+        self.assertEqual([e["name"] for e in events], ["GH_TOKEN"])
+
+    # -- reading ---------------------------------------------------------
+    def test_the_environment_wins_over_the_file(self) -> None:
+        os.environ["GH_TOKEN"] = "from-the-environment"
+        self.call("/secrets", "POST", {"ui": "1", "name": "GH_TOKEN", "value": "from-file"})
+        self.assertEqual(secrets_mod.lookup("GH_TOKEN", self.root), "from-the-environment")
+        secrets_mod.apply(self.root)
+        self.assertEqual(os.environ["GH_TOKEN"], "from-the-environment")
+
+    def test_apply_fills_only_what_is_absent(self) -> None:
+        self.call("/secrets", "POST",
+                  {"ui": "1", "name": "PULSE_API_TOKEN", "value": "tok"})
+        self.assertFalse(os.environ.get("PULSE_API_TOKEN"))
+        self.assertEqual(secrets_mod.apply(self.root), 1)
+        self.assertEqual(os.environ.get("PULSE_API_TOKEN"), "tok")
+
+    def test_state_names_the_source_of_each_supplied_value(self) -> None:
+        os.environ["GH_TOKEN"] = "env"
+        self.call("/secrets", "POST", {"ui": "1", "name": "OPENAI_API_KEY", "value": "x"})
+        state = {r["name"]: r for r in secrets_mod.state(self.root)["names"]}
+        self.assertEqual(state["GH_TOKEN"]["source"], "environment")
+        self.assertEqual(state["OPENAI_API_KEY"]["source"], "file")
+        self.assertEqual(len(state), len(secrets_mod.NAMES))
+
+    def test_the_file_reader_refuses_it_by_name(self) -> None:
+        with self.assertRaises(screens_files.Refused):
+            screens_files.resolve(self.path(), self.root)
+        code, body = 0, ""
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        try:
+            conn.request("GET", "/files?path=" + urllib.parse.quote(self.path()))
+            resp = conn.getresponse()
+            code, body = resp.status, resp.read().decode("utf-8", "replace")
+        finally:
+            conn.close()
+        self.assertEqual(code, 200)
+        self.assertIn("Refused.", body)
+        self.assertIn("credential by name", body)
+
+    # -- the panel -------------------------------------------------------
+    def test_the_panel_offers_the_closed_set_and_nothing_else(self) -> None:
+        _, _, page = self.call("/connectors")
+        self.assertIn("Supplied on this machine", page)
+        self.assertIn('type="password"', page)
+        for name in secrets_mod.NAMES:
+            self.assertIn(name, page)
+
+    def test_a_file_value_makes_the_model_connector_configured(self) -> None:
+        self.call("/secrets", "POST",
+                  {"ui": "1", "name": "ANTHROPIC_API_KEY", "value": self.CANARY})
+        rows = {r["id"]: r for r in connectors_mod.screen_rows(
+            self.root, which=lambda n: "/usr/bin/" + n)}
+        self.assertEqual(rows["model"]["state"], "unchecked",
+                         "configured, and honestly not yet measured")
+        self.assertEqual(rows["opa"]["state"], "unchecked")
+
+    def test_a_file_token_reaches_the_child_and_never_the_parent(self) -> None:
+        self.call("/secrets", "POST", {"ui": "1", "name": "GH_TOKEN", "value": "tok"})
+        self.assertFalse(os.environ.get("GH_TOKEN"))
+        seen = {}
+
+        def fake_run(argv, timeout=None, env=None):
+            seen["argv"], seen["env"] = argv, env
+            return True, "ok"
+
+        connector = [c for c in connectors_mod.CONNECTORS if c["id"] == "github"][0]
+        cfg = connectors_mod.config(connector, which=lambda n: "/usr/bin/gh",
+                                    root=self.root)
+        got = connectors_mod.check_one(connector, cfg, run=fake_run, root=self.root)
+        self.assertEqual(got["state"], "ok")
+        self.assertEqual(seen["env"]["GH_TOKEN"], "tok")
+        self.assertFalse(os.environ.get("GH_TOKEN"), "the parent is untouched")
+
+    def test_an_environment_token_is_not_copied_into_the_child(self) -> None:
+        os.environ["GH_TOKEN"] = "from-env"
+        seen = {}
+
+        def fake_run(argv, timeout=None, env=None):
+            seen["env"] = env
+            return True, "ok"
+
+        connector = [c for c in connectors_mod.CONNECTORS if c["id"] == "github"][0]
+        cfg = connectors_mod.config(connector, which=lambda n: "/usr/bin/gh",
+                                    root=self.root)
+        connectors_mod.check_one(connector, cfg, run=fake_run, root=self.root)
+        self.assertIsNone(seen["env"], "the child already inherits it")
+        self.assertEqual(len(self.audit_lines()), 0, "a check writes no audit line")
 
 
 class ConnectorTests(unittest.TestCase):

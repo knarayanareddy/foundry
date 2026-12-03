@@ -20,6 +20,14 @@ everything after is the factory's job.
   repository variable; unset means "whatever the CLI defaults to", which is
   fine for a first run and not fine for a re-run you want to compare.
   Until then, use `simulate` for evidence and the real forge for ops commands
+- **Or keep the key on the box instead of in your shell.** `secrets.local.json`
+  (mode `0600`, gitignored, refused by the console's file reader) is read at
+  runner startup: `foundry-runner` prints how many credentials it took from it and
+  then behaves exactly as if they were exported. The environment always wins, so
+  an orchestrator that injects `ANTHROPIC_API_KEY` is never overridden. Write it
+  from `/connectors` in the console, or with
+  `python3 -c "from factory import secrets; secrets.save('.', 'ANTHROPIC_API_KEY', ...)"`;
+  `secrets.present('.')` lists names and sizes, never values.
 
 ## 1. Create the repo and push
 

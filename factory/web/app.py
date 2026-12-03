@@ -309,6 +309,9 @@ class Handler(BaseHTTPRequestHandler):
                 notice=query.get("notice", ""), error=query.get("error", ""))
         elif slug == "intake":
             content = screens_intake.intake(root, ticket=_ticket_no(query.get("ticket", "")))
+        elif slug == "connectors":
+            content = screens_connectors.connectors(
+                root, notice=query.get("notice", ""), error=query.get("error", ""))
         elif slug in SIMPLE_SCREENS:
             content = SIMPLE_SCREENS[slug](root)
         elif slug == "jobs":
@@ -628,6 +631,46 @@ class Handler(BaseHTTPRequestHandler):
                               "bytes": gone["bytes"], "actor": "ui"})
         self._redirect("/files?notice=" + quote_plus(f"deleted {gone['name']}"))
 
+    def _secrets_post(self) -> None:
+        """Write one credential into the local file, or remove one.
+
+        The value enters here and leaves only as a mode-0600 file: the response is
+        a redirect to a page that shows the *name*, and the HTTP body of this
+        reply never contains what was typed — not on success, not on refusal.
+        """
+        from .. import secrets as secret_store
+        root = self.server.root
+        declared = 0
+        try:
+            declared = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            declared = 0
+        if not self._guard_form():
+            return
+        fields = self._form_body()
+        name = str(fields.get("name", ""))
+        try:
+            if fields.get("forget") == "1":
+                gone = secret_store.forget(root, name)
+                policyedit.note(root, {"event": "secret.forget", "name": gone["name"],
+                                       "bytes": gone["bytes"], "actor": "ui"})
+                self._redirect("/connectors?notice=" + quote_plus(
+                    f"forgot {gone['name']}"))
+                return
+            if fields.get("ui") != "1":
+                self._redirect("/connectors?error=" + quote_plus("missing the form marker"))
+                return
+            kept = secret_store.save(root, name, str(fields.get("value", "")))
+        except secret_store.SecretError as exc:
+            # the message names the variable and never the value (SecretError is
+            # raised before the value is looked at, except for emptiness/length)
+            self._redirect("/connectors?error=" + quote_plus(str(exc)))
+            return
+        policyedit.note(root, {"event": "secret.set", "name": kept["name"],
+                               "bytes": kept["bytes"], "actor": "ui"})
+        self._redirect("/connectors?notice=" + quote_plus(
+            f"wrote {kept['name']} ({kept['bytes']} bytes) — the page cannot read it back"))
+
     def _redirect(self, where: str) -> None:
         """303 back to a page, so a refresh cannot repeat a write."""
         self.send_response(303)
@@ -701,6 +744,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path in ("/files/upload", "/files/delete"):
             self._files_post(path)
+            return
+        if path == "/secrets":
+            self._secrets_post()
             return
         if not self._guard():
             return

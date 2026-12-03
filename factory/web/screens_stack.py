@@ -24,6 +24,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import urllib.parse
 
 from .components import (cell, esc, head, metric, panel, raw, row, strip, table, tag)
 from .fmt import count
@@ -275,45 +276,57 @@ def parts(root: str = ".") -> list[dict]:
     conn = connectors_mod.screen_rows(root)
     reached = sum(1 for c in conn if c["state"] == "ok")
 
+    here = os.path.realpath(root)
     rows = [
         {"part": "Skills", "where": "factory/playbooks/*.md",
+         "href": "/library",
          "evidence": f"{len(skills_)} playbooks · {sum(1 for s in skills_ if s['runs'])} "
                      f"carried a prompt hash",
          "detail": "what the agent is told to read before it acts",
          "state": "exercised" if any(s["runs"] for s in skills_) else "wired"},
         {"part": "Rules", "where": "factory/rules/*.md",
+         "href": "/library",
          "evidence": f"{rules} rules, each with an enforcement location",
          "detail": "the durable lessons, with a place in the code that enforces them",
          "state": "exercised" if rules else "missing"},
         {"part": "Tool policy", "where": "factory/policy/tools.json",
+         "href": "/policy?file=tools.json",
          "evidence": f"{len(tactics['denies'])} denials · "
                      f"{tactics['tool_events']} tool calls evaluated · "
                      f"{tactics['mcp_calls']} through the governed server",
          "detail": "a tool call is evaluated before it can be obeyed",
          "state": "exercised" if tactics["tool_events"] or tactics["mcp_calls"] else "wired"},
         {"part": "Memory", "where": "factory/memory/decisions.jsonl",
+         "href": "/files?path=" + urllib.parse.quote(
+             os.path.join(here, "factory/memory/decisions.jsonl")),
          "evidence": f"{mem['entries']} entries · recalled by "
                      f"{mem['recalled']} research events",
          "detail": "dispositions, loops, scan findings and gate refusals across runs",
          "state": mem["state"]},
         {"part": "Codebase index", "where": "factory/.index/index.json",
+         "href": "/files?path=" + urllib.parse.quote(
+             os.path.join(here, "factory/.index/index.json")),
          "evidence": (f"{idx['files']} files · tree {idx['tree']}" if idx["built"]
                       else "not built on this disk"),
          "detail": "a ranked shortlist instead of blind reads at the wisdom stage",
          "state": idx["state"]},
         {"part": "Bridges", "where": "factory/web/connectors.py",
+         "href": "/connectors",
          "evidence": f"{len(conn)} connectors · {reached} answered the last check",
          "detail": "GitHub, the model provider, OSV, OIDC, OPA",
          "state": "exercised" if reached else "wired"},
         {"part": "Quality gate", "where": "factory/gates/*.md",
+         "href": "/gates",
          "evidence": f"{gates} gate contract · {kinds.get('gate', 0)} gate events",
          "detail": "what blocks 'done', checked against the contract's own table",
          "state": "exercised" if kinds.get("gate") else ("wired" if gates else "missing")},
         {"part": "Evals", "where": "evals/cases/*.json",
+         "href": "/evals",
          "evidence": f"{cases} frozen cases",
          "detail": "the harness scored against its own contract, not a model's skill",
          "state": "exercised" if cases else "missing"},
         {"part": "Runs", "where": "evidence/runs/*/state.json",
+         "href": "/runs",
          "evidence": f"{count(runs)} runs · {kinds.get('gate', 0)} gate events",
          "detail": "the thing all of the above exist to produce",
          "state": "exercised" if runs else "missing"},
@@ -372,15 +385,17 @@ def anatomy(root: str = ".") -> str:
         [("part", ""), ("where it lives", ""), ("state", ""), ("what the evidence says", "")],
         [row(raw(f'<span class="cell-main">{esc(r["part"])}</span>'
                  f'<span class="cell-sub">{esc(r["detail"])}</span>'),
-             cell(r["where"], "mono wrap"),
+             raw(f'<a class="mono" href="{esc(r["href"])}">{esc(r["where"])}</a>'),
              raw(_state(r["state"])),
              cell(r["evidence"], "wrap"))
          for r in info["rows"]],
         empty="no parts were found — that would mean the repository is empty",
         scroll=True), flush=True,
         meta=f"{info['total']} parts",
-        foot="A row counts as ran only when a file in evidence/ has something of "
-             "its own in it: a prompt hash, a ledger event, a line in a store."))
+        foot="Every path is a link: the file, the screen or the store the claim "
+             "was read from. A row counts as ran only when a file in evidence/ has "
+             "something of its own in it: a prompt hash, a ledger event, a line in "
+             "a store."))
 
     body.append(panel("Two MCP seams", table(
         [("server", ""), ("who calls it", ""), ("tools", "num"), ("state", "")],
