@@ -27,7 +27,7 @@ import os
 import re
 
 from . import policyedit
-from .components import a, button, esc, head, panel, pre, raw, tag
+from .components import a, esc, head, panel, pre
 from .fmt import count
 
 TICKETS_DIR = os.path.join("tickets")
@@ -57,27 +57,105 @@ def slugify(title: str) -> str:
     return slug[:SLUG_LIMIT].strip("-") or "ticket"
 
 
+def existing_ticket(root: str = ".", number: int | None = None) -> str:
+    """The file in this repo that carries ticket `number`, if there is one.
+
+    The number in a run's evidence is the forge's issue number; the file here is
+    the copy someone keeps. `ticket-08-…` and `ticket-8-…` are the same ticket,
+    which is why this matches on the digits rather than on a formatted name.
+    """
+    if not number:
+        return ""
+    base = os.path.join(root, TICKETS_DIR)
+    if not os.path.isdir(base):
+        return ""
+    pattern = re.compile(rf"^ticket-0*{int(number)}-.+\.md$")
+    for name in sorted(os.listdir(base)):
+        if pattern.match(name):
+            return f"{TICKETS_DIR}/{name}"
+    return ""
+
+
 def ticket_path(title: str, number: int) -> str:
     return f"{TICKETS_DIR}/ticket-{number:02d}-{slugify(title)}.md"
 
 
+#: The four sections the form owns, in the order the standard puts them.
+OWNED = ("## What/Why", "## Acceptance criteria", "## Must not break", "## Allowed files")
+
+
+def parse_ticket(text: str) -> dict:
+    """An existing ticket back into the fields the form edits.
+
+    The form owns four sections and nothing else: anything else in the file —
+    a `## Context`, a `## Notes`, a checklist someone keeps by hand — comes back
+    as `extra` and is carried through untouched. Losing a section a person wrote
+    because a form did not know about it would be worse than not prefilling.
+    """
+    lines = (text or "").splitlines()
+    title = ""
+    out = {"why": "", "criteria": "", "must_not_break": "", "allowed": ""}
+    rest: list[str] = []
+    current = ""
+    bucket: list[str] = []
+
+    def flush() -> None:
+        if not current:
+            return
+        body = "\n".join(bucket).strip("\n")
+        key = {"## what/why": "why", "## acceptance criteria": "criteria",
+               "## must not break": "must_not_break", "## allowed files": "allowed"}
+        if current.lower() in key:
+            out[key[current.lower()]] = body
+        else:
+            rest.append(current + ("\n" + body if body else ""))
+
+    for line in lines:
+        if line.startswith("# ") and not title:
+            title = line[2:].strip()
+            continue
+        if line.startswith("## "):
+            flush()
+            current, bucket = line.strip(), []
+            continue
+        if current:
+            bucket.append(line)
+    flush()
+    out["title"] = title
+    out["extra"] = "\n\n".join(part.rstrip() for part in rest if part.strip())
+    return out
+
+
 def render_markdown(title: str, why: str, criteria: str, must_not_break: str,
-                    allowed: str = "") -> str:
+                    allowed: str = "", extra: str = "") -> str:
     """The document a person will read, from the fields a person filled in."""
+    def _raw(text: str) -> list[str]:
+        """Every non-blank line, with its indentation — a wrapped bullet's
+        continuation lines are part of the bullet, not new items."""
+        return [line for line in (text or "").splitlines() if line.strip()]
+
     def bullets(text: str) -> list[str]:
         out = []
-        for line in (text or "").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            out.append(line if re.match(r"^([-*]|\d+\.)\s", line) else f"- {line}")
+        for line in _raw(text):
+            if re.match(r"^([-*]|\d+\.)\s", line):
+                out.append(line)
+            elif line[:1].isspace():
+                out.append(line)          # continuation, kept where it was
+            else:
+                out.append(f"- {line}")
         return out
 
     def criteria_lines(text: str) -> list[str]:
         out = []
-        for line in bullets(text):
-            out.append(line if line.startswith(("- [ ]", "- [x]", "* [")) else
-                       "- [ ] " + re.sub(r"^[-*]\s*", "", line))
+        for line in _raw(text):
+            if re.match(r"^[-*]\s*\[", line):
+                out.append(line)          # already a criterion, [ ] or [x]
+            elif line[:1].isspace():
+                out.append(line)          # continuation of the one above
+            elif re.match(r"^[-*]\s+", line):
+                out.append("- [ ] " + re.sub(r"^[-*]\s+", "", line))
+            else:
+                out.append(f"- [ ] {line}")
         return out
 
     parts = [f"# {(title or '').strip()}", "", "## What/Why", (why or "").strip(), "",
@@ -85,6 +163,8 @@ def render_markdown(title: str, why: str, criteria: str, must_not_break: str,
              "## Must not break", "\n".join(bullets(must_not_break)).strip()]
     if (allowed or "").strip():
         parts += ["", "## Allowed files", "\n".join(bullets(allowed)).strip()]
+    if (extra or "").strip():
+        parts += ["", extra.strip()]
     return "\n".join(parts).rstrip() + "\n"
 
 
@@ -103,7 +183,8 @@ def _field(name: str, label: str, value: str, *, hint: str = "", rows: int = 0,
             + "</label>")
 
 
-def _form(values: dict, error: str = "", next_no: int = 1) -> str:
+def _form(values: dict, error: str = "", next_no: int = 1,
+          ticket: int | None = None) -> str:
     callout = ""
     if error:
         callout = (f'<div class="callout bad" role="alert"><b>Not saved.</b> '
@@ -112,6 +193,7 @@ def _form(values: dict, error: str = "", next_no: int = 1) -> str:
         callout
         + '<form method="post" action="/intake" class="intake">'
         + '<input type="hidden" name="ui" value="1">'
+        + (f'<input type="hidden" name="ticket" value="{int(ticket)}">' if ticket else "")
         + _field("title", "Title", values.get("title", ""), required=True,
                  placeholder="What the ticket is about, in one line")
         + _field("why", "What/Why", values.get("why", ""), rows=3, required=True,
@@ -126,20 +208,22 @@ def _form(values: dict, error: str = "", next_no: int = 1) -> str:
         + '<div class="frow-actions">'
         + '<button class="btn" type="submit">Preview and stage</button>'
         + f'<span class="fhint">Nothing is written until you confirm on the next '
-          f'page. This would be <code>tickets/ticket-{next_no:02d}-…</code>.</span>'
+          f'page. This would be <code>tickets/ticket-{next_no:02d}'
+          f'-\u2026</code>.</span>'
         + "</div></form>")
 
 
-def _preview(markdown: str, staged: dict, next_no: int) -> str:
+def _preview(markdown: str, staged: dict, next_no: int,
+             ticket: int | None = None) -> str:
     problems = policyedit.ticket_problems(markdown)
     if problems:
-        verdict = raw(f'<div class="callout bad" role="alert"><b>The gate would '
-                     f'refuse this.</b> {esc("; ".join(problems))}</div>')
+        verdict = (f'<div class="callout bad" role="alert"><b>The gate would '
+                   f'refuse this.</b> {esc("; ".join(problems))}</div>')
     else:
-        verdict = raw('<div class="callout ok"><b>This would pass gate 0.</b> '
-                      'Both required sections are present and every criterion is '
-                      'checkable. The runner may still stop on scope, budget or a '
-                      'failing check — those are not documentary.</div>')
+        verdict = ('<div class="callout ok"><b>This would pass gate 0.</b> '
+                   'Both required sections are present and every criterion is '
+                   'checkable. The runner may still stop on scope, budget or a '
+                   'failing check — those are not documentary.</div>')
     return (
         verdict
         + '<div class="grid g-12 mt16"><div class="grid">'
@@ -153,11 +237,16 @@ def _preview(markdown: str, staged: dict, next_no: int) -> str:
                 meta="nothing on disk yet" if staged.get("creating") else "against disk")
         + panel("Write it", (
             '<div class="body">'
-            f'<p class="muted">One token, one write. The file is created with '
-            f'<code>O_EXCL</code>, so a ticket that appears in between is refused '
-            f'rather than overwritten, and the write is one line in '
-            f'<code>evidence/ui/audit.jsonl</code>.</p>'
-            '<form method="post" action="/intake/apply" class="row">'
+            f'<p class="muted">One token, one write. The file is '
+            f'{"replaced after a backup is taken" if not staged.get("creating") else "created"} '
+            f'— a path that appears in between is refused rather than overwritten — '
+            f'and the write is one line in <code>evidence/ui/audit.jsonl</code>.</p>'
+            + (f'<p class="muted">Ticket #{int(ticket)} is an issue in your forge; this '
+               f'console cannot call it. Once the file exists, put it on the issue '
+               f'with <code>gh issue edit {int(ticket)} --body-file '
+               f'{esc(staged["name"])}</code>.</p>'
+               if ticket and staged.get("creating") else "")
+            + '<form method="post" action="/intake/apply" class="row">'
             '<input type="hidden" name="ui" value="1">'
             f'<input type="hidden" name="token" value="{esc(staged["token"])}">'
             '<button class="btn" type="submit">Write the ticket</button>'
@@ -167,10 +256,32 @@ def _preview(markdown: str, staged: dict, next_no: int) -> str:
     )
 
 
+def _about(root: str, ticket: int | None) -> str:
+    """What this form is looking at, when it was opened from a stopped run."""
+    if not ticket:
+        return ""
+    existing = existing_ticket(root, ticket)
+    if existing:
+        return (f'<div class="callout"><b>Ticket #{int(ticket)}</b> \u2014 editing '
+                f'<code>{esc(existing)}</code>, the copy in this repo. The diff on the '
+                f'next page is against those bytes, and they are backed up before any '
+                f'replacement.</div>')
+    return (f'<div class="callout"><b>Ticket #{int(ticket)}</b> \u2014 no copy of it in '
+            f'this repo. The issue lives in your forge and this console cannot call '
+            f'it, so what you write here becomes '
+            f'<code>tickets/ticket-{int(ticket):02d}-\u2026.md</code>; the next page '
+            f'gives you the <code>gh issue edit</code> line to put on the issue.</div>')
+
+
 def intake(root: str = ".", values: dict | None = None, error: str = "",
-           staged: dict | None = None) -> str:
-    values = values or {}
-    next_no, _ = next_ticket(root)
+           staged: dict | None = None, ticket: int | None = None) -> str:
+    values = dict(values or {})
+    existing = existing_ticket(root, ticket) if ticket else ""
+    if ticket and existing and not values:
+        # opened from a stopped run: start from the file, so the person edits the
+        # ticket they already have instead of retyping it
+        values = parse_ticket(open(os.path.join(root, existing), encoding="utf-8").read())
+    next_no = int(ticket) if ticket else next_ticket(root)[0]
     body = [
         head("Open a ticket",
              "A ticket the gate will accept, written here and held to the same rule "
@@ -179,10 +290,11 @@ def intake(root: str = ".", values: dict | None = None, error: str = "",
              action=a("/tickets", "Tickets observed", cls="btn")),
     ]
     if staged is not None:
-        body.append(_preview(str(values.get("markdown", "")), staged, next_no))
+        body.append(_preview(str(values.get("markdown", "")), staged, next_no, ticket))
     else:
+        body.append(_about(root, ticket))
         body.append('<div class="grid g-12 mt16"><div class="grid">'
-                    + panel("The ticket", _form(values, error, next_no),
+                    + panel("The ticket", _form(values, error, next_no, ticket),
                             foot="The same fields the standard asks for: What/Why, "
                                  "Acceptance criteria, Must not break, Allowed files.")
                     + "</div><div class=\"grid\">"

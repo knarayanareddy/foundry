@@ -452,6 +452,22 @@ ticket**, and the console had no way to make one.
   until you open the issue there. That is deliberate: the console has no forge
   credentials (R-005 in spirit), and a second write path into the queue would
   drift from the one that owns the labels.
+- **The stop and the fix are one click apart.** Every cause in the overview's
+  "Why runs need a person" table, and the "What this run needs" panel on a
+  stopped run, ends in a link: `Write it →` for a missing acceptance criterion,
+  `Answer them →` for an open design question, `Widen it →` for a file list,
+  `Say what it should be →` for a stalled round, `Open budget.json →` for a
+  budget. The ticket links carry the number: `/intake?ticket=8` opens the form on
+  that ticket — prefilled from the copy in this repo if there is one, or as a
+  draft for the issue if there is not. A cause whose fix happens somewhere this
+  console cannot drive (a red check in the branch, a review on the forge) gets a
+  sentence and no button, because a button that lands on a page which cannot help
+  is worse than a sentence.
+- **Prefilling is not rewriting.** Opening a ticket in the form and saving it
+  untouched produces the identical file — `test_web` asserts that for every
+  ticket this repo ships. The form owns four sections; anything else in the file
+  (`## Context`, a private checklist) is carried through as written, and wrapped
+  criteria keep their continuation lines instead of being mistaken for new items.
 - **The same editor now edits, with a diff and a backup.** A whitelisted path
   that already exists is staged against its bytes on disk, applied with a copy in
   `evidence/ui/backups/`, and restorable — the backup carries the path it came

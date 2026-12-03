@@ -63,6 +63,18 @@ SERVED_SCREENS = tuple(SIMPLE_SCREENS) + SPECIAL_SCREENS
 MAX_BODY = 2 * 1024 * 1024
 
 
+def _ticket_no(raw: str) -> int | None:
+    """A ticket number from a query string or a form field, or nothing.
+
+    The number arrives from a URL, so it is a string that has to earn its way to
+    an int: digits only, and small enough to be a ticket rather than a probe.
+    """
+    text = str(raw or "").strip()
+    if not text.isdigit() or len(text) > 6 or text == "0":
+        return None
+    return int(text)
+
+
 def _profile_names(root: str) -> set[str]:
     return {p.get("name", "") for p in data.setup(root)["profiles"]}
 
@@ -270,6 +282,8 @@ class Handler(BaseHTTPRequestHandler):
                                              live=query.get("live", "") != "0")
         elif slug == "tickets":
             content = screens.tickets(root, query.get("opened", ""))
+        elif slug == "intake":
+            content = screens_intake.intake(root, ticket=_ticket_no(query.get("ticket", "")))
         elif slug in SIMPLE_SCREENS:
             content = SIMPLE_SCREENS[slug](root)
         elif slug == "jobs":
@@ -451,23 +465,25 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/intake":
+            ticket = _ticket_no(fields.get("ticket", ""))
             values = {key: str(fields.get(key, "")) for key in
                       ("title", "why", "criteria", "must_not_break", "allowed")}
             markdown = screens_intake.render_markdown(
                 values["title"], values["why"], values["criteria"],
                 values["must_not_break"], values["allowed"])
-            number, _ = screens_intake.next_ticket(root)
-            target = screens_intake.ticket_path(values["title"], number)
+            target = (screens_intake.existing_ticket(root, ticket) if ticket else "") \
+                or screens_intake.ticket_path(values["title"],
+                                              ticket or screens_intake.next_ticket(root)[0])
             try:
                 staged = policyedit.stage(root, target, markdown)
             except policyedit.PolicyError as exc:
                 values["markdown"] = markdown
                 self._html(400, self._shell("intake", screens_intake.intake(
-                    root, values, str(exc))))
+                    root, values, str(exc), ticket=ticket)))
                 return
             values["markdown"] = markdown
             self._html(200, self._shell("intake", screens_intake.intake(
-                root, values, "", staged)))
+                root, values, "", staged, ticket=ticket)))
             return
 
         try:

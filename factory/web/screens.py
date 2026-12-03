@@ -46,6 +46,18 @@ def _chain_note(chain: dict) -> str:
 
 
 
+def _fix_link(fix: dict | None) -> str:
+    """The one button a "to unblock" line earns: where the person does it.
+
+    A reason whose next step happens somewhere the console cannot drive has no
+    link at all, and that is the point — a button that lands on a page which
+    cannot help is worse than a sentence.
+    """
+    if not fix or not fix.get("href"):
+        return ""
+    return " " + a(str(fix["href"]), f'{fix.get("label", "Open")} \u2192', cls="fixlink")
+
+
 def deck(root: str = ".") -> str:
     """The overview. One stat bar across the top, then an asymmetric workbench:
     the wide column is what just happened, the narrow column is whether the
@@ -106,7 +118,7 @@ def deck(root: str = ".") -> str:
                 main_cell(g["label"], g["note"]),
                 num(count(g["count"])),
                 raw(chips or '<span class="dim">no ticket</span>'),
-                raw(markdown.inline(g["action"])),
+                raw(markdown.inline(g["action"]) + _fix_link(g.get("fix"))),
             ))
         body.append(panel("Why runs need a person", table(
             [("cause", ""), ("runs", "num"), ("tickets", ""), ("to unblock", "")],
@@ -366,7 +378,8 @@ def run_detail(root: str, run_id: str, tab: str = "trace") -> str | None:
             f'<p><b>{esc(needs["label"])}</b> — {esc(needs["note"])}.</p>'
             + (pre(said, max_height="150px") if said else
                '<p class="dim">The journal records no stop line for this run.</p>')
-            + f'<p><b>To unblock:</b> {markdown.inline(needs["action"])}</p>'
+            + f'<p><b>To unblock:</b> {markdown.inline(needs["action"])}'
+              f' {_fix_link(needs.get("fix"))}</p>'
             f'</div>'),
             meta=f"read from {len(detail.get('attention') or [])} stop line(s)"))
 
