@@ -693,6 +693,23 @@ def main() -> int:
         check(left == held_before, "and the inbox is where it started",
               f"{held_before} -> {left}")
 
+    print("\n== connectors: what it can reach, and how it knows ==")
+    html = check_page(get, "/connectors", label="/connectors", expect_title="Connectors")
+    for label in ("GitHub", "Model provider", "OSV", "OIDC", "OPA"):
+        check(label in html, f"{label} has a row")
+    check('data-job="connectors"' in html, "the check is a named job button")
+    check("This page dialled nothing" in html, "the page says it dialled nothing")
+    states = set(re.findall(r'<span class="tag (?:ok|warn|bad|plain)"><span class="dot">'
+                            r'</span>([^<]+)</span>', html))
+    check(states <= {"reachable", "unreachable", "not configured", "never checked"},
+          "every state is one of the four words", ", ".join(sorted(states)) or "none")
+    check("never checked" in states or "reachable" in states or "unreachable" in states,
+          "a row carries a measured verdict or admits it has none",
+          ", ".join(sorted(states)))
+    _, registry_body, _ = get("/api/jobs")
+    names = {j.get("name") for j in json.loads(registry_body).get("jobs", [])}
+    check("connectors" in names, "the connector check is in the job registry")
+
     print("\n== pasted diff review ==")
     diff = ("--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-aws = 'AKIAIOSFODNN7EXAMPLE'\n+aws = os.environ['AWS_KEY']\n")
     status, body = get.post("/api/review", {"diff": diff, "json": True})

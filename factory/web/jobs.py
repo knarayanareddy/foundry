@@ -71,6 +71,10 @@ SPECS: tuple[JobSpec, ...] = (
             (PY, "-m", "factory.runner.runner", "preflight"), param="profile"),
     JobSpec("protect-check", "Check main protection", "governance §5 as a command",
             (PY, "-m", "factory.protection", "--check")),
+    JobSpec("connectors", "Check connectors",
+            "one short request each: github, model, osv, oidc, opa — the only "
+            "outbound request this console makes, and you pressed it",
+            (PY, "-m", "factory.web.connectors", "--probe")),
     JobSpec("g4", "G4 board", "PROVEN/OPEN per item, from evidence/live/",
             (PY, "-m", "factory.g4verify")),
 )

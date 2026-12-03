@@ -1450,6 +1450,17 @@ main.content { view-transition-name: content; }
 .files .panel > header .meta { white-space: nowrap; }
 
 
+/* /connectors: a state you can read at a glance, and a column that wraps.
+   The detail cell is the real error text, so it is allowed two lines and then
+   an ellipsis rather than pushing the table wide. */
+.connectors td.wrap { white-space: normal; max-width: 34ch; line-height: 1.55; }
+.connectors td .mono { font-size: var(--fs-12); }
+.connectors td .cell-sub { white-space: normal; max-width: 44ch; }
+.connectors .callout { margin: 16px 0; }
+.connectors .callout code { font-size: var(--fs-12); }
+.connectors .tag { white-space: nowrap; }
+
+
 @media print {
   .side, .topbar, .ticker, .tabs, .actions { display: none !important; }
   .app { display: block; height: auto; }
