@@ -1,0 +1,28 @@
+# Factory run run-issue-10-20261203-114725
+
+- `2026-12-03T11:47:25+00:00` **claim**: run run-issue-10-20261203-114725 claimed ticket #10
+- `2026-12-03T11:47:25+00:00` **investigate**: 2 tool calls observed through the policy guard: 2 allowed, 1 refused. Stopped on: tool policy denied: tool calls are observable; the denies below are defence in depth (R-016/R-023); the agent must not push — the runner pushes (R-004 deny list; policy layer is the second line) (call: Bash) (scripted stream: this run has no live agent)
+- `2026-12-03T11:47:25+00:00` **investigate**: 4 JSON-RPC messages to the governed server, 4 answered; audit chain in mcp-audit.jsonl (scripted client: this run has no agent CLI)
+- `2026-12-03T11:47:26+00:00` **telemetry**: {"cost_usd": 0.018, "duration_sec": 42.0, "input_tokens": 1200, "model": "simulated", "output_tokens": 340}
+- `2026-12-03T11:47:26+00:00` **provenance**: wisdom: agent=stub prompt_sha=1c41e70180f382e4
+- `2026-12-03T11:47:26+00:00` **investigate**: open questions: 0
+- `2026-12-03T11:47:26+00:00` **telemetry**: {"cost_usd": 0.018, "duration_sec": 42.0, "input_tokens": 1200, "model": "simulated", "output_tokens": 340}
+- `2026-12-03T11:47:26+00:00` **provenance**: build: agent=stub prompt_sha=c060c656bedce5f7
+- `2026-12-03T11:47:26+00:00` **build**: branch agent/issue-10-digest-blockers-first-ordering-two-round; head sha-1; changed files: ['pulse/digest.py', 'tests/test_digest.py']
+- `2026-12-03T11:47:26+00:00` **checks**: local checks green
+- `2026-12-03T11:47:26+00:00` **sealed**: no sealed acceptance checks for this ticket
+- `2026-12-03T11:47:26+00:00` **scan**: SKIPPED — no diff available from the git adapter; R-019 degradation is named, not silent
+- `2026-12-03T11:47:26+00:00` **pr**: PR #100 opened at sha-1
+- `2026-12-03T11:47:26+00:00` **ci**: status=green
+- `2026-12-03T11:47:26+00:00` **review**: status=completed; findings=1; open High/Medium blockers=1
+- `2026-12-03T11:47:26+00:00` **telemetry**: {"cost_usd": 0.018, "duration_sec": 42.0, "input_tokens": 1200, "model": "simulated", "output_tokens": 340}
+- `2026-12-03T11:47:26+00:00` **provenance**: fix_round_1: agent=stub prompt_sha=46fc05735ccebcce
+- `2026-12-03T11:47:26+00:00` **fix_round_1**: changed: ['pulse/digest.py', 'tests/test_digest.py']; head sha-1 -> sha-2; dispositions applied: {'1': 'fixed'}
+- `2026-12-03T11:47:26+00:00` **ci**: status=green
+- `2026-12-03T11:47:26+00:00` **review**: status=completed; findings=1; open High/Medium blockers=1
+- `2026-12-03T11:47:26+00:00` **telemetry**: {"cost_usd": 0.018, "duration_sec": 42.0, "input_tokens": 1200, "model": "simulated", "output_tokens": 340}
+- `2026-12-03T11:47:26+00:00` **provenance**: fix_round_2: agent=stub prompt_sha=5fddc2564c874edf
+- `2026-12-03T11:47:26+00:00` **fix_round_2**: changed: ['pulse/digest.py', 'tests/test_digest.py']; head sha-2 -> sha-3; dispositions applied: {'2': 'fixed'}
+- `2026-12-03T11:47:26+00:00` **ci**: status=green
+- `2026-12-03T11:47:26+00:00` **review**: status=completed; findings=0; open High/Medium blockers=0
+- `2026-12-03T11:47:26+00:00` **finish**: agent-done: ✅ **Done by the gate.** Findings resolved: 2/2; fix rounds used: 2/2. Low findings flagged for human attention: none. Head: sha-3. **A human merges.**

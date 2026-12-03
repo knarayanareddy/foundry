@@ -1,0 +1,55 @@
+{
+  "agent": {
+    "model": "simulated",
+    "version": "stub"
+  },
+  "base_sha": "sha-main-0",
+  "budget": {
+    "charges": [
+      {
+        "cost_source": "reported",
+        "cost_usd": 0.018,
+        "stage": "wisdom",
+        "tokens": 1540
+      }
+    ],
+    "cost_usd": 0.018,
+    "cost_usd_estimated": 0.0,
+    "fraction": 1.54,
+    "limit_tokens": 1000,
+    "spent_tokens": 1540,
+    "status": "exceeded"
+  },
+  "controls": {
+    "authz_file": null,
+    "policy_backend": "json",
+    "policy_dir": null,
+    "profile": null,
+    "require_operator_token": false,
+    "scan_allowlist": "factory/scan-allowlist.json",
+    "team": "solo",
+    "token_budget": 1000
+  },
+  "outcome": "agent-needs-help",
+  "prompts": {
+    "wisdom": "2b8ca068688772ab"
+  },
+  "run_id": "run-issue-12-20261203-114727",
+  "stages": {
+    "budget": "2026-12-03T11:47:28+00:00",
+    "claim": "2026-12-03T11:47:27+00:00",
+    "finish": "2026-12-03T11:47:28+00:00",
+    "investigate": "2026-12-03T11:47:28+00:00",
+    "provenance": "2026-12-03T11:47:28+00:00",
+    "telemetry": "2026-12-03T11:47:28+00:00"
+  },
+  "started_at": "2026-12-03T11:47:27+00:00",
+  "telemetry": {
+    "cost_usd": 0.018,
+    "duration_sec": 42.0,
+    "input_tokens": 1200,
+    "model": "simulated",
+    "output_tokens": 340
+  },
+  "ticket": 12
+}
