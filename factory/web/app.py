@@ -32,7 +32,7 @@ from .. import review as reviewpass
 from . import (components, data, fmt, jobs, policyedit, registry, screens,
                screens_files, screens_intake)
 from . import (screens_connectors, screens_map, screens_ops, screens_proof,
-               screens_setup, screens_style)
+               screens_setup, screens_stack, screens_style)
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8770
@@ -43,6 +43,7 @@ ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 #: the rail cannot reach is a bug, and so is a destination with no route.
 SIMPLE_SCREENS = {
     "deck": screens.deck,
+    "anatomy": screens_stack.anatomy,
     "connectors": screens_connectors.connectors,
     "intake": screens_intake.intake,
     "tickets": screens.tickets,

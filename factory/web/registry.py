@@ -44,6 +44,8 @@ DESTINATIONS: tuple[Destination, ...] = (
     Destination("tickets", "Tickets", "Observe", "tickets",
                 "which tickets have evidence, and which have none"),
 
+    Destination("anatomy", "Anatomy", "Observe", "anatomy",
+                "what the loop is made of, and which parts have actually run"),
     Destination("gates", "Quality gate", "Govern", "gate",
                 "what blocks done, what is flagged, what clears a finding"),
     Destination("policy", "Policy", "Govern", "policy",

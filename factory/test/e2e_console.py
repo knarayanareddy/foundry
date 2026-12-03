@@ -693,6 +693,22 @@ def main() -> int:
         check(left == held_before, "and the inbox is where it started",
               f"{held_before} -> {left}")
 
+    print("\n== anatomy: what is in the loop, and what has run ==")
+    html = check_page(get, "/anatomy", label="/anatomy", expect_title="Anatomy")
+    for part in ("Skills", "Rules", "Tool policy", "Memory", "Codebase index",
+                 "Bridges", "Quality gate", "Evals"):
+        check(part in html, f"the panel names {part}")
+    states = set(re.findall(r'<span class="tag (?:ok|warn|bad|plain)"><span class="dot">'
+                            r'</span>([^<]+)</span>', html))
+    check(states and states <= {"ran", "wired · never run", "switched off", "missing"},
+          "every part is ran, wired, off or missing — nothing softer",
+          ", ".join(sorted(states)))
+    check("parts have run here" in html or "Every part has run" in html,
+          "the page says how much of the loop has actually run")
+    check("/connectors" in html or "Bridges" in html,
+          "the connectors are part of the inventory")
+    check('href="/map"' in html, "and it links to the map of the same machine")
+
     print("\n== connectors: what it can reach, and how it knows ==")
     html = check_page(get, "/connectors", label="/connectors", expect_title="Connectors")
     for label in ("GitHub", "Model provider", "OSV", "OIDC", "OPA"):
