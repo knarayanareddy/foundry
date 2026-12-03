@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
@@ -29,7 +30,7 @@ from .components import esc
 
 from .. import review as reviewpass
 from . import (components, data, fmt, jobs, policyedit, registry, screens,
-               screens_intake)
+               screens_files, screens_intake)
 from . import screens_map, screens_ops, screens_proof, screens_setup, screens_style
 
 DEFAULT_HOST = "0.0.0.0"
@@ -56,11 +57,18 @@ SIMPLE_SCREENS = {
 }
 
 #: Screens that read a parameter, or have detail routes under them.
-SPECIAL_SCREENS = ("runs", "policy", "library", "evidence", "security", "jobs", "map")
+SPECIAL_SCREENS = ("runs", "policy", "library", "evidence", "security", "jobs", "map",
+                   "files")
 
 #: Every slug this server renders at "/<slug>".
 SERVED_SCREENS = tuple(SIMPLE_SCREENS) + SPECIAL_SCREENS
 MAX_BODY = 2 * 1024 * 1024
+#: a multipart body is a file plus its envelope; the parser caps it here and
+#: `screens_files.store` caps the file itself.
+MAX_MULTIPART = 8 * 1024 * 1024 + 64 * 1024
+#: How much of a refused body is read and discarded so the client can finish
+#: sending and read the answer. Past this the connection closes instead.
+DRAIN_CAP = 64 * 1024 * 1024
 
 
 def _ticket_no(raw: str) -> int | None:
@@ -134,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("[ui] %s - %s\n" % (self.address_string(), fmt % args))
 
     def _send(self, code: int, body: bytes, ctype: str, head_only: bool = False,
-              *, cache: str = "no-store", etag: str = "") -> None:
+              *, cache: str = "no-store", etag: str = "", disposition: str = "") -> None:
         """Every response is `no-store` by default: a screen is a reading of the
         evidence, so caching one would show yesterday's numbers as today's. The
         stylesheet and the script are the exception — they are the same bytes on
@@ -146,6 +154,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", cache)
         if etag:
             self.send_header("ETag", etag)
+        if disposition:
+            self.send_header("Content-Disposition", disposition)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
@@ -217,6 +227,10 @@ class Handler(BaseHTTPRequestHandler):
             self._api(path, query, head_only)
             return
 
+        if path == "/files/raw":
+            self._file_raw(query, head_only)
+            return
+
         if path.startswith("/evidence/"):
             full = self._resolve(path[len("/evidence/"):])
             if full and os.path.isfile(full):
@@ -282,6 +296,14 @@ class Handler(BaseHTTPRequestHandler):
                                              live=query.get("live", "") != "0")
         elif slug == "tickets":
             content = screens.tickets(root, query.get("opened", ""))
+        elif slug == "files":
+            if not getattr(self.server, "files_enabled", True):
+                content = screens_files.disabled()
+                self._page(slug, content, head_only)
+                return
+            content = screens_files.files_screen(
+                root, query.get("path", ""), query.get("q", ""),
+                notice=query.get("notice", ""), error=query.get("error", ""))
         elif slug == "intake":
             content = screens_intake.intake(root, ticket=_ticket_no(query.get("ticket", "")))
         elif slug in SIMPLE_SCREENS:
@@ -372,16 +394,32 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Allow", "GET, HEAD, POST")
         self.end_headers()
 
-    def _drain(self) -> None:
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            length = 0
-        if length:
+    def _drain(self, length: int | None = None) -> None:
+        """Read and throw away a body that has already been refused.
+
+        Called with no argument it takes the declared Content-Length. The bytes
+        are consumed rather than the connection dropped: a browser that is still
+        uploading when the refusal arrives will not show it if the socket closes
+        underneath. Chunked and bounded — a refused body is never held in memory,
+        and past `DRAIN_CAP` the connection is closed instead of read forever.
+        """
+        if length is None:
             try:
-                self.rfile.read(min(length, MAX_BODY))
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+        if length > DRAIN_CAP:
+            self.close_connection = True
+            return
+        left = max(0, length)
+        while left > 0:
+            try:
+                chunk = self.rfile.read(min(1 << 16, left))
             except OSError:
-                pass
+                return
+            if not chunk:
+                return
+            left -= len(chunk)
 
     def _guard(self) -> bool:
         """Same-origin, same-tab writes only. Cheap, and enough for a local tool."""
@@ -428,6 +466,39 @@ class Handler(BaseHTTPRequestHandler):
         raw_body = self.rfile.read(length).decode("utf-8", "replace")
         return {key: values[0] for key, values in parse_qs(raw_body, keep_blank_values=True).items()}
 
+    def _file_raw(self, query: dict, head_only: bool) -> None:
+        """The bytes themselves, straight down the socket.
+
+        A preview is a reading; this is the file. Same deny list, same
+        realpath, one hard cap so a stray `path=/dev/zero` cannot fill memory.
+        """
+        if not getattr(self.server, "files_enabled", True):
+            self._text(403, "the file reader is off (--no-files)", head_only)
+            return
+        try:
+            real = screens_files.resolve(query.get("path", ""), self.server.root)
+        except screens_files.Refused as exc:
+            self._text(403, f"refused: {exc}", head_only)
+            return
+        if not os.path.isfile(real):
+            self._text(404, "not a file", head_only)
+            return
+        size = os.path.getsize(real)
+        if size > screens_files.RAW_CAP:
+            self._text(413, f"refused: {size} bytes is over the "
+                            f"{screens_files.RAW_CAP}-byte download limit", head_only)
+            return
+        try:
+            with open(real, "rb") as fh:
+                body = fh.read()
+        except OSError as exc:
+            self._text(500, f"read failed: {exc!r}", head_only)
+            return
+        ctype = mimetypes.guess_type(real)[0] or "application/octet-stream"
+        name = os.path.basename(real).replace('"', "")
+        self._send(200, body, ctype, head_only,
+                   disposition=f'attachment; filename="{name}"')
+
     def _guard_form(self) -> bool:
         """The same-origin rule for a form that cannot send a header.
 
@@ -445,6 +516,122 @@ class Handler(BaseHTTPRequestHandler):
             self._json(403, {"error": "form writes need a same-origin Origin header"})
             return False
         return True
+
+    def _multipart(self) -> list[dict]:
+        """A form with a file in it, parsed enough to be safe.
+
+        Reads at most `MAX_MULTIPART` bytes, splits on the boundary the client
+        declared, and keeps the bytes of each part exactly as sent. Anything
+        that does not look like a well-formed multipart body yields no parts, and
+        the caller refuses.
+        """
+        ctype = self.headers.get("Content-Type") or ""
+        if not ctype.startswith("multipart/form-data"):
+            return []
+        match = re.search(r'boundary="?([^";]+)"?', ctype)
+        if not match:
+            return []
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return []
+        if length <= 0 or length > MAX_MULTIPART:
+            return []
+        raw = self.rfile.read(length)
+        boundary = ("--" + match.group(1)).encode()
+        parts = []
+        for chunk in raw.split(boundary)[1:]:
+            if chunk.startswith(b"--"):
+                break
+            if chunk.startswith(b"\r\n"):
+                chunk = chunk[2:]
+            head, sep, body = chunk.partition(b"\r\n\r\n")
+            if not sep:
+                continue
+            if body.endswith(b"\r\n"):
+                body = body[:-2]
+            headers = head.decode("utf-8", "replace")
+            name = re.search(r'name="([^"]*)"', headers)
+            filename = re.search(r'filename="([^"]*)"', headers)
+            parts.append({"name": name.group(1) if name else "",
+                          "filename": filename.group(1) if filename else "",
+                          "data": body})
+        return parts
+
+    def _files_post(self, path: str) -> None:
+        """The inbox's two writes: receive a file, delete one it received.
+
+        Every refusal here happens *before* the body is read, so every refusal
+        also drains the body: a browser told "no" while still uploading will not
+        show the answer if the socket closes under it.
+        """
+        root = self.server.root
+        try:
+            declared = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            declared = 0
+
+        def refuse(code: int, message: str) -> None:
+            self._drain(declared)
+            self._json(code, {"error": message})
+
+        if not getattr(self.server, "files_enabled", True):
+            refuse(403, "the file reader is off (--no-files)")
+            return
+        if not self._guard_form():
+            return
+
+        if path == "/files/upload":
+            # refuse the envelope by its declared length before the parser ever
+            # holds it: a 400 MB body should not be read to be told it is big.
+            if declared > MAX_MULTIPART:
+                self._drain(declared)
+                self._redirect("/files?error=" + quote_plus(
+                    f"that upload is {screens_files.human(declared)}; the inbox takes "
+                    f"files up to {screens_files.human(screens_files.MAX_UPLOAD)}"))
+                return
+            parts = self._multipart()
+            declared = 0          # the parser either consumed the body or refused it
+            marker = any(p["name"] == "ui" and p["data"].strip() == b"1" for p in parts)
+            if not marker:
+                refuse(403, "missing the form marker")
+                return
+            upload = next((p for p in parts if p["filename"]), None)
+            if upload is None:
+                refuse(400, "no file in the form")
+                return
+            try:
+                kept = screens_files.store(root, upload["filename"], upload["data"])
+            except screens_files.Refused as exc:
+                self._redirect("/files?error=" + quote_plus(str(exc)))
+                return
+            policyedit.note(root, {"event": "inbox.upload", "file": kept["name"],
+                                   "bytes": kept["bytes"], "sha256": kept["sha256"],
+                                   "actor": "ui"})
+            self._redirect("/files?notice=" + quote_plus(f"received {kept['name']}"))
+            return
+
+        fields = self._form_body()
+        declared = 0              # the body is already in hand; nothing left to drain
+        if fields.get("ui") != "1":
+            refuse(403, "missing the form marker")
+            return
+        try:
+            gone = screens_files.remove(root, str(fields.get("name", "")))
+        except screens_files.Refused as exc:
+            self._redirect("/files?error=" + quote_plus(str(exc)))
+            return
+        policyedit.note(root, {"event": "inbox.delete", "file": gone["name"],
+                              "bytes": gone["bytes"], "actor": "ui"})
+        self._redirect("/files?notice=" + quote_plus(f"deleted {gone['name']}"))
+
+    def _redirect(self, where: str) -> None:
+        """303 back to a page, so a refresh cannot repeat a write."""
+        self.send_response(303)
+        self.send_header("Location", where)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
 
     def _intake(self, path: str) -> None:
         """The ticket form: preview (stage), then one confirm (apply).
@@ -494,11 +681,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         # 303: the browser turns the confirm into a read of the tickets screen,
         # so a refresh cannot write a second ticket.
-        self.send_response(303)
-        self.send_header("Location", f"/tickets?opened={quote_plus(done['file'].split('/')[-1])}")
-        self.send_header("Content-Length", "0")
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
+        self._redirect(f"/tickets?opened={quote_plus(done['file'].split('/')[-1])}")
 
     def _shell(self, slug: str, content: str) -> str:
         pips, session = self.server.app.chrome()
@@ -512,6 +695,9 @@ class Handler(BaseHTTPRequestHandler):
             # a native form cannot send the UI header; it carries the same
             # promise in an Origin header and a field (see _guard_form)
             self._intake(path)
+            return
+        if path in ("/files/upload", "/files/delete"):
+            self._files_post(path)
             return
         if not self._guard():
             return
@@ -584,25 +770,33 @@ class FoundryServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, host: str, port: int, root: str, quiet: bool = False) -> None:
+    def __init__(self, host: str, port: int, root: str, quiet: bool = False,
+                 files_enabled: bool = True) -> None:
         self.root = os.path.abspath(root)
         self.app = FoundryApp(self.root)
         self.quiet = quiet
+        self.files_enabled = files_enabled
         super().__init__((host, port), Handler)
 
 
 def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, root: str = ".",
-          quiet: bool = False) -> int:
+          quiet: bool = False, files_enabled: bool = True) -> int:
     if not os.path.isdir(os.path.join(root, "evidence")):
         print(f"foundry: {root!r} has no evidence/ directory — run `make simulate` first",
               file=sys.stderr)
         return 2
-    server = FoundryServer(host, port, root, quiet=quiet)
+    server = FoundryServer(host, port, root, quiet=quiet,
+                           files_enabled=files_enabled)
     actual = server.server_address[1]
     served = " ".join(f"/{slug}" for slug in registry.slugs())
     print(f"foundry console on http://{host}:{actual}  "
           f"(root {server.root}; GET renders, POST runs named jobs)\n"
           f"  {served}", flush=True)
+    if files_enabled:
+        print("  /files reads this device and /files/upload receives files. "
+              "There is no login: bind to 127.0.0.1\n"
+              "  unless this machine is one you would hand the whole disk to "
+              "(--no-files turns both off).", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -621,8 +815,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--root", default=".")
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--no-files", action="store_true",
+                        help="disable the file reader and the inbox")
     args = parser.parse_args(argv)
-    return serve(args.host, args.port, args.root, quiet=args.quiet)
+    return serve(args.host, args.port, args.root, quiet=args.quiet,
+                 files_enabled=not args.no_files)
 
 
 if __name__ == "__main__":

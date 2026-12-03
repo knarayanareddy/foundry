@@ -6,6 +6,7 @@ jobs, unvalidated parameters, cross-origin posts, edits that do not parse,
 paths that escape the root. A UI that only gets tested on the happy path is a
 UI nobody has thought about.
 """
+import hashlib
 import http.client
 import json
 import os
@@ -20,8 +21,8 @@ from html.parser import HTMLParser
 from factory.web import (app, components, data, jobs, mapdata, markdown, policyedit,
                          registry, screens_map)
 from factory.web import fmt as fmt_mod
-from factory.web import (screens, screens_intake, screens_ops, screens_proof,
-                         screens_setup)
+from factory.web import (screens, screens_files, screens_intake, screens_ops,
+                         screens_proof, screens_setup)
 
 ROOT = os.path.abspath(".")
 
@@ -453,6 +454,8 @@ class RegistryTests(unittest.TestCase):
                        "security": screens_proof.security}[slug](ROOT)
         elif slug == "jobs":
             content = screens_setup.jobs_page(ROOT)
+        elif slug == "files":
+            content = screens_files.files_screen(ROOT)
         else:
             content = app.SIMPLE_SCREENS[slug](ROOT)
         return components.page(slug, content)
@@ -914,6 +917,319 @@ class IntakeTests(unittest.TestCase):
     def test_the_screen_is_in_the_registry(self) -> None:
         self.assertIn("intake", registry.slugs())
         self.assertIn("intake", app.SERVED_SCREENS)
+
+
+class FilesTests(unittest.TestCase):
+    """The reader and the inbox: what it opens, what it refuses, what it keeps.
+
+    Two properties carry the whole screen, and both are testable without a
+    browser: a deny-listed path is refused *before* the file's existence is even
+    considered, and an upload lands as bytes with a hash in the audit log — not as
+    something this server will run.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(cls.root, "evidence", "runs"))
+        os.makedirs(os.path.join(cls.root, "notes"))
+        with open(os.path.join(cls.root, "notes", "plain.txt"), "w", encoding="utf-8") as fh:
+            fh.write("a line the reader can show\n")
+        with open(os.path.join(cls.root, "notes", "blob.bin"), "wb") as fh:
+            fh.write(b"\x00\x01\x02 binary\n")
+        cls.server = app.FoundryServer("127.0.0.1", 0, cls.root, quiet=True)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+        shutil.rmtree(cls.root, True)
+
+    def setUp(self) -> None:
+        base = os.path.join(self.root, screens_files.INBOX)
+        shutil.rmtree(base, True)
+        self.audit_log = os.path.join(self.root, "evidence", "ui", "audit.jsonl")
+        if os.path.exists(self.audit_log):
+            os.remove(self.audit_log)
+
+    # -- helpers ---------------------------------------------------------
+    def call(self, path, method="GET", form=None, origin="http://127.0.0.1"):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        headers = {}
+        body = None
+        if form is not None:
+            body = urllib.parse.urlencode(form)
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        if origin:
+            headers["Origin"] = f"{origin}:{self.port}"
+        try:
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            return (resp.status, resp.getheader("Location") or "",
+                    resp.read().decode("utf-8", "replace"))
+        finally:
+            conn.close()
+
+    def upload(self, name: str, data: bytes, *, marker: bool = True,
+               origin: str = "http://127.0.0.1") -> tuple[int, str]:
+        boundary = "----foundrytest"
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="ui"\r\n\r\n'
+                 + ("1" if marker else "0") + "\r\n"]
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+                     f'filename="{name}"\r\nContent-Type: application/octet-stream'
+                     f"\r\n\r\n")
+        head = "".join(parts).encode()
+        body = head + data + f"\r\n--{boundary}--\r\n".encode()
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+        if origin:
+            headers["Origin"] = f"{origin}:{self.port}"
+        try:
+            conn.request("POST", "/files/upload", body=body, headers=headers)
+            resp = conn.getresponse()
+            return resp.status, resp.getheader("Location") or ""
+        finally:
+            conn.close()
+
+    def kept(self) -> list[str]:
+        base = os.path.join(self.root, screens_files.INBOX)
+        return sorted(os.listdir(base)) if os.path.isdir(base) else []
+
+    def audit_lines(self) -> list[dict]:
+        if not os.path.exists(self.audit_log):
+            return []
+        with open(self.audit_log, encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+
+    # -- what the reader refuses -----------------------------------------
+    def test_a_credential_is_refused_by_name_even_if_it_does_not_exist(self) -> None:
+        """Refusal first, existence second: a reader that answers "not found"
+        for `~/.netrc` still tells you whether the file is there."""
+        for path in ("/home/someone/.netrc", "/home/someone/.ssh/id_rsa",
+                     "/tmp/key.pem", "/tmp/.env", "/home/someone/.git-credentials",
+                     f"{self.root}/secrets.local.json"):
+            with self.subTest(path=path):
+                with self.assertRaises(screens_files.Refused):
+                    screens_files.resolve(path, self.root)
+
+    def test_the_process_environment_is_not_a_file_to_browse(self) -> None:
+        with self.assertRaises(screens_files.Refused):
+            screens_files.resolve("/proc/self/environ", self.root)
+
+    def test_a_git_config_is_refused_because_it_can_carry_a_token(self) -> None:
+        with self.assertRaises(screens_files.Refused):
+            screens_files.resolve(f"{self.root}/.git/config", self.root)
+
+    def test_dot_dot_is_resolved_before_it_is_judged(self) -> None:
+        """`notes/../.netrc` must not be an escape hatch from the deny list."""
+        with self.assertRaises(screens_files.Refused):
+            screens_files.resolve(f"{self.root}/notes/../.netrc", self.root)
+
+    def test_an_ordinary_file_is_allowed(self) -> None:
+        real = screens_files.resolve("notes/plain.txt", self.root)
+        self.assertEqual(real, os.path.realpath(os.path.join(self.root, "notes", "plain.txt")))
+
+    def test_an_absolute_path_outside_the_repo_is_the_point(self) -> None:
+        """The whole device was the decision; a reader confined to the repo is
+        the thing the user asked not to have."""
+        self.assertEqual(screens_files.resolve("/etc/hostname", self.root), "/etc/hostname")
+
+    # -- what the reader shows -------------------------------------------
+    def test_the_screen_offers_an_inbox_before_a_path(self) -> None:
+        code, _, body = self.call("/files")
+        self.assertEqual(code, 200)
+        self.assertIn("Inbox", body)
+        self.assertIn("Receive it", body)
+        self.assertIn("nothing has been dropped here yet", body)
+
+    def test_a_text_file_is_shown_with_its_hash(self) -> None:
+        code, _, body = self.call("/files?path=notes/plain.txt")
+        self.assertEqual(code, 200)
+        self.assertIn("a line the reader can show", body)
+        self.assertIn(hashlib.sha256(b"a line the reader can show\n").hexdigest(), body)
+
+    def test_a_binary_is_named_not_rendered(self) -> None:
+        code, _, body = self.call("/files?path=notes/blob.bin")
+        self.assertEqual(code, 200)
+        self.assertIn("Not text", body)
+        self.assertNotIn("binary\n</pre>", body)
+
+    def test_a_refusal_is_a_sentence_not_a_stack_trace(self) -> None:
+        code, _, body = self.call("/files?path=" + urllib.parse.quote("/home/someone/.netrc"))
+        self.assertEqual(code, 200)
+        self.assertIn("Refused.", body)
+        self.assertIn("credential by name", body)
+        self.assertNotIn("Traceback", body)
+
+    def test_the_bytes_come_down_with_a_name(self) -> None:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        try:
+            conn.request("GET", "/files/raw?path=notes/plain.txt")
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 200)
+            self.assertIn('filename="plain.txt"', resp.getheader("Content-Disposition") or "")
+            self.assertEqual(resp.read(), b"a line the reader can show\n")
+        finally:
+            conn.close()
+
+    def test_the_download_route_honours_the_deny_list(self) -> None:
+        code, _, _ = self.call("/files/raw?path=" + urllib.parse.quote("/home/someone/.netrc"))
+        self.assertEqual(code, 403)
+
+    # -- the inbox --------------------------------------------------------
+    def test_a_upload_lands_with_a_hash_in_the_audit_log(self) -> None:
+        code, where = self.upload("note.txt", b"hello from a browser\n")
+        self.assertEqual(code, 303)
+        self.assertIn("notice=received", where)
+        self.assertEqual(len(self.kept()), 1)
+        name = self.kept()[0]
+        self.assertTrue(name.endswith("note.txt"))
+        with open(os.path.join(self.root, screens_files.INBOX, name), "rb") as fh:
+            self.assertEqual(fh.read(), b"hello from a browser\n")
+        events = [e for e in self.audit_lines() if e["event"] == "inbox.upload"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["sha256"],
+                         hashlib.sha256(b"hello from a browser\n").hexdigest())
+        self.assertEqual(events[0]["file"], name)
+
+    def test_an_upload_is_never_executed_or_imported(self) -> None:
+        """The bytes are stored; nothing about the store path runs anything. The
+        file arrives with a shell script's name and stays a file."""
+        code, _ = self.upload("evil.sh", b"#!/bin/sh\nrm -rf /\n")
+        self.assertEqual(code, 303)
+        self.assertEqual(len(self.kept()), 1)
+        self.assertTrue(self.kept()[0].endswith("evil.sh"))
+
+    def test_an_upload_without_the_form_marker_is_refused(self) -> None:
+        code, _ = self.upload("note.txt", b"x", marker=False)
+        self.assertEqual(code, 403)
+        self.assertEqual(self.kept(), [])
+
+    def test_an_upload_without_an_origin_is_refused(self) -> None:
+        code, _ = self.upload("note.txt", b"x", origin="")
+        self.assertEqual(code, 403)
+        self.assertEqual(self.kept(), [])
+
+    def test_a_file_over_the_cap_is_refused_and_nothing_is_kept(self) -> None:
+        code, where = self.upload("big.bin", b"x" * (screens_files.MAX_UPLOAD + 1))
+        self.assertEqual(code, 303)
+        self.assertIn("error=", where)
+        self.assertEqual(self.kept(), [])
+
+    def test_a_upload_that_could_not_fit_is_refused_before_it_is_read(self) -> None:
+        """The envelope is refused by its declared length, so a 12 MB body is
+        drained and answered rather than parsed and then rejected."""
+        code, where = self.upload("huge.bin", b"x" * (12 * 1024 * 1024))
+        self.assertEqual(code, 303)
+        self.assertIn("takes+files+up+to", where.replace("%20", "+"))
+        self.assertEqual(self.kept(), [])
+
+    def test_the_inbox_holds_a_fixed_number_of_files(self) -> None:
+        for n in range(screens_files.INBOX_LIMIT):
+            code, _ = self.upload(f"f{n}.txt", b"x")
+            self.assertEqual(code, 303)
+        code, where = self.upload("one-too-many.txt", b"x")
+        self.assertEqual(code, 303)
+        self.assertIn("error=", where)
+        self.assertEqual(len(self.kept()), screens_files.INBOX_LIMIT)
+
+    def test_two_uploads_of_one_name_do_not_overwrite_each_other(self) -> None:
+        self.upload("same.txt", b"first")
+        self.upload("same.txt", b"second")
+        self.assertEqual(len(self.kept()), 2)
+        bodies = set()
+        for name in self.kept():
+            with open(os.path.join(self.root, screens_files.INBOX, name), "rb") as fh:
+                bodies.add(fh.read())
+        self.assertEqual(bodies, {b"first", b"second"})
+
+    def test_a_uploaded_name_cannot_become_a_path(self) -> None:
+        code, _ = self.upload("../../escaped.txt", b"x")
+        self.assertEqual(code, 303)
+        self.assertEqual(len(self.kept()), 1)
+        name = self.kept()[0]
+        self.assertNotIn("/", name)
+        self.assertTrue(name.endswith("escaped.txt"))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "escaped.txt")))
+
+    def test_a_deleted_file_is_gone_and_recorded(self) -> None:
+        self.upload("gone.txt", b"x")
+        name = self.kept()[0]
+        code, _, _ = self.call("/files/delete", "POST", {"ui": "1", "name": name})
+        self.assertEqual(code, 303)
+        self.assertEqual(self.kept(), [])
+        events = [e for e in self.audit_lines() if e["event"] == "inbox.delete"]
+        self.assertEqual([e["file"] for e in events], [name])
+
+    def test_a_delete_names_a_file_not_a_path(self) -> None:
+        code, where, _ = self.call("/files/delete", "POST",
+                                   {"ui": "1", "name": "../../policy/budget.json"})
+        self.assertEqual(code, 303)
+        self.assertIn("error=", where)
+        self.assertTrue(os.path.exists(os.path.join(self.root, "evidence", "runs")))
+
+    def test_the_audit_log_is_jsonl_an_operator_can_read(self) -> None:
+        self.upload("note.txt", b"x")
+        event = self.audit_lines()[0]
+        self.assertEqual(set(event) >= {"event", "ts", "file", "bytes", "sha256", "actor"}, True)
+
+    def test_the_screen_is_in_the_registry_and_the_rail(self) -> None:
+        self.assertIn("files", registry.slugs())
+        self.assertIn("files", app.SERVED_SCREENS)
+        _, _, body = self.call("/deck")
+        self.assertIn('href="/files"', body)
+
+
+class FilesOffTests(unittest.TestCase):
+    """`--no-files` is the switch an operator flips on a shared box, and it has
+    to take both halves — the reader and the receiver — with it."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(cls.root, "evidence", "runs"))
+        cls.server = app.FoundryServer("127.0.0.1", 0, cls.root, quiet=True,
+                                       files_enabled=False)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+        shutil.rmtree(cls.root, True)
+
+    def get(self, path: str) -> tuple[int, str]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        try:
+            conn.request("GET", path)
+            resp = conn.getresponse()
+            return resp.status, resp.read().decode("utf-8", "replace")
+        finally:
+            conn.close()
+
+    def test_the_screen_says_it_is_off(self) -> None:
+        code, body = self.get("/files")
+        self.assertEqual(code, 200)
+        self.assertIn("switched off", body)
+
+    def test_the_download_route_refuses(self) -> None:
+        self.assertEqual(self.get("/files/raw?path=/etc/hostname")[0], 403)
+
+    def test_the_upload_route_refuses(self) -> None:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        try:
+            conn.request("POST", "/files/upload", body=b"",
+                         headers={"Origin": "http://127.0.0.1"})
+            self.assertEqual(conn.getresponse().status, 403)
+        finally:
+            conn.close()
 
 
 class StopReasonTests(unittest.TestCase):

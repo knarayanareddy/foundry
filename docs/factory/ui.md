@@ -314,17 +314,18 @@ to `SIMPLE_SCREENS` or `SPECIAL_SCREENS` in `app.py`.
 | 06 | **Policy** | admission, budget, paths, stages, tools, read, stage, diff, apply, revert | file switcher on the editor |
 | 07 | **Access** | members, roles, teams, OIDC presence, the files governance protects | - |
 | 08 | **Open a ticket** | a ticket the gate will accept, written here and held to its rule before it lands | - |
-| 09 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | - |
-| 10 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
-| 11 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | - |
-| 12 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored | - |
-| 13 | **Review** | run the first-party pass on the branch, or paste any diff | - |
-| 14 | **Evidence** | every chain, verified before shown; sealed exports; G4 artifacts | Chains / Sealed & live / Decisions |
-| 15 | **Security** | secret patterns, the entropy rule, the allowlist, scan artifacts | Patterns / Allowlist / Scans |
-| 16 | **Setup** | nine steps from clone to working loop, each state checked on this request | - |
-| 17 | **Job log** | the registry of things a button may do, and the audit trail of what it did | - |
+| 09 | **Files** | what is actually on this machine, and what has been dropped into the inbox to receive | - |
+| 10 | **Models & cost** | stage → model routing, rates, tokens by stage, measured vs estimated dollars | - |
+| 11 | **Rules & playbooks** | the 25 rules, the playbooks handed to an agent, the gate contracts | Rules / Playbooks / Gate contracts |
+| 12 | **Monitoring** | synthetic checks, and an honest empty state when they have never run | - |
+| 13 | **Evals** | the frozen cases scored now, baseline drift, and what is *not* scored | - |
+| 14 | **Review** | run the first-party pass on the branch, or paste any diff | - |
+| 15 | **Evidence** | every chain, verified before shown; sealed exports; G4 artifacts | Chains / Sealed & live / Decisions |
+| 16 | **Security** | secret patterns, the entropy rule, the allowlist, scan artifacts | Patterns / Allowlist / Scans |
+| 17 | **Setup** | nine steps from clone to working loop, each state checked on this request | - |
+| 18 | **Job log** | the registry of things a button may do, and the audit trail of what it did | - |
 
-| 18 | **Design system** | every component in every state, drawn by the same functions the screens call | tabs / facets / buttons / chips, as samples |
+| 19 | **Design system** | every component in every state, drawn by the same functions the screens call | tabs / facets / buttons / chips, as samples |
 ## Why a run stopped, and what unblocks it
 
 The overview's second panel is not a chart of outcomes; it is a reading of the
@@ -475,6 +476,57 @@ ticket**, and the console had no way to make one.
   `factory/policy/*.json` and `tickets/ticket-*.md`; the next two entries are the
   provider profile and a local secrets file, write-only.
 
+## Reading files, and receiving them
+
+The console could open a run and not a single byte of the machine that ran it.
+Eleven job buttons, five policy files and one ticket form were its whole input
+surface, and every one of them took text this project already knew how to shape.
+`/files` is the medium it was missing, in two halves.
+
+**The reader.** A path bar. Type any path on the device, `/` or `~` included, and
+the screen reads it: a directory becomes a listing (directories first, sizes,
+modification times, a filter that is just a GET), a text file becomes its bytes
+with a sha256 and a mode, and a binary becomes a named fact — type, size, hash, a
+download — rather than a page of replacement characters. Nothing is rendered from
+a file except its own text, escaped; nothing is executed, imported, or handed to a
+job. The only way a file reaches the factory is still a job that names it, and
+every job's argv is fixed.
+
+The scope is the whole device, which was a deliberate choice and not a default:
+a reader confined to the repository cannot open the log you are trying to read.
+What the reader refuses is refused **by name, before it asks whether the file
+exists** — a reader that answers "not found" for `~/.netrc` still tells you
+whether the file is there. `DENY` covers private keys and certificates
+(`*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`), `.netrc`,
+`.git-credentials`, `.env` and `.env.*`, `secrets.local.json` (the file the
+console will write when it grows a secrets form), `.ssh`, `.aws`, `.gnupg`,
+`.kube`, gcloud config, `.git/config`, and `/proc/<pid>/environ|mem|maps`. The
+refusal is a sentence that says what it was and why, and `..` is resolved to a
+realpath *before* the list is consulted, so `notes/../.netrc` is not an escape.
+
+**The inbox.** A real `<input type="file">` in a real multipart form, because a
+browser upload is the one thing an HTTP-only console cannot fake. What lands is
+bytes in `evidence/ui/inbox/`, capped at 8 MB per file and 20 files, named with a
+UTC stamp so two uploads of `note.txt` cannot overwrite each other, stored with
+`xb` (never truncating), given a mode with no execute bit, and recorded in
+`evidence/ui/audit.jsonl` with its size and sha256. A name cannot become a path:
+`../../escaped.txt` is stored as `…-escaped.txt` in the inbox and nowhere else. A
+file over the cap is refused with the count and the limit, and the inbox at its
+limit says which file to remove. Deleting is by name from the inbox, never by
+path, and it too is audited — the one delete this console performs is of a file
+it received today.
+
+Both halves disappear with `--no-files`: a console that cannot read a device must
+not quietly keep receiving from a browser either. The startup line says, on the
+first frame of the log, that `/files` reads this device and that there is no
+login, so the default `0.0.0.0` bind is a decision an operator has been told
+about rather than one they discover.
+
+The path bar is a GET form, so it goes through the same soft-navigation path as a
+filter: the page you were reading stays on screen while the next one arrives. A
+Download is the one link marked `data-hard`, because fetching a binary through the
+soft path would parse bytes as HTML and fall back to a reload.
+
 ## The write model
 
 The evidence server (`make dashboard`, port 8765) is read-only by construction.
@@ -503,7 +555,9 @@ three steps, not one:
    audited.
 
 What the console will never do: merge, push, close a ticket, delete evidence, or
-run an arbitrary command. Those stay human acts with human evidence.
+run an arbitrary command. (It can delete a file it received into its own inbox —
+that is bytes the console put there today, not evidence.) Those stay human acts
+with human evidence.
 
 What this console does not yet show is the machine itself — the gates, lanes and
 evidence in the order they run. `super-board.md` is the assessment of the one
@@ -555,11 +609,13 @@ Three things about it were learned by using it, not by testing it:
   the screen either.
 - **The client has its own end-to-end check.** `make e2e` drives the server over
   HTTP and cannot see a click, so `scripts/softnav.mjs` runs the client in jsdom
-  against this console's own documents: 38 checks covering the swap, the
+  against this console's own documents: 61 checks covering the swap, the
   re-binding of page hooks after it, the warmed destination, the filter form, the
   fallback, modified clicks, and the map — a node click filling the dialog,
   the address following it, closing giving the address back, and a `?node=` link
-  opening the same panel with the script and without it. It is not in `make ci` because the build stays
+  opening the same panel with the script and without it, and `/files` — the rail click, the
+  multipart form arriving with the swap, the path bar going through the soft path
+  like a filter, and the download link marked so it never does. It is not in `make ci` because the build stays
   dependency-free — run it with `npm i --no-save jsdom && node scripts/softnav.mjs`.
 
 No CDN, no web fonts, no icon package: the icons are 20 inline `<svg>` paths in
@@ -573,6 +629,11 @@ No CDN, no web fonts, no icon package: the icons are 20 inline `<svg>` paths in
 - **Traversal is refused** for `/evidence/…` (resolved realpath must stay under
   the evidence root) and for run ids (matched against the run list before any
   path is built).
+- **The file reader reads the device and refuses credentials by name** — see
+  above. It never executes or imports what it opens, it caps a download at 16 MB,
+  and `--no-files` removes both the reader and the receiver. Unlike every other
+  screen this one is a map of the machine: on a host you do not control, bind to
+  `127.0.0.1`.
 - **Escaping is the default.** All values go through `html.escape`; the few
   places that emit a component use `raw()`, so every one is a visible decision.
   The markdown reader escapes before formatting and refuses `javascript:` links.
@@ -585,7 +646,7 @@ requires it. On a real host, pass `--host 127.0.0.1` unless the edge is in front
 
 ## Testing
 
-`factory/test/test_web.py`, 50 tests, and most of them are about refusal:
+`factory/test/test_web.py`, 171 tests, and most of them are about refusal:
 
 - every screen is balanced HTML, non-trivial, never double-escapes a component,
   and lights up exactly one rail item;
@@ -622,7 +683,7 @@ afterwards, and then proves the refusals still refuse: 403 without the guard
 header, 403 cross-origin, 404 for an unknown screen, run, policy file or job,
 405 for PUT/DELETE/PATCH, 400 for an unlisted job parameter, 404 for traversal
 under `/evidence/` and in `?file=`. It also asserts that screens and the API
-agree on how many runs exist. Every page is also required to carry the same session row between the top bar and the page, and the runs table to pin its head and name each row. Current score: **2492 checks, 0 failures.**
+agree on how many runs exist. Every page is also required to carry the same session row between the top bar and the page, and the runs table to pin its head and name each row. Current score: **2618 checks, 0 failures.**
 
 What it found, and what changed because of it:
 

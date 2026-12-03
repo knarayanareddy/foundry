@@ -243,6 +243,72 @@ const MAP = await get("/map");
   check(errors.length === 0, "no script errors on the form", errors.join("; "));
 }
 
+/* ── 10. /files: reading is a page, the inbox is a form ────────────────── */
+{
+  const [filesPage, listing, filePage] = [
+    await get("/files"), await get("/files?path=tickets"), await get("/files?path=README.md")];
+  const calls = [];
+  const answer = async (url) => {
+    const href = String(url);
+    calls.push(href);
+    const body = href.includes("path=tickets") ? listing
+      : href.includes("path=README") ? filePage : filesPage;
+    return { ok: true, status: 200, text: async () => body };
+  };
+  const { window, errors } = boot(answer);
+  const rail = window.document.querySelector('.nav a[href="/files"]');
+  check(!!rail, "the rail offers the file reader");
+  click(window, rail);
+  await new Promise((r) => setTimeout(r, 150));
+
+  let main = window.document.querySelector("main.content");
+  check(window.location.pathname === "/files", "the address moved to /files",
+    window.location.pathname);
+  check(!!main.querySelector('form[action="/files/upload"][enctype="multipart/form-data"]'),
+    "the inbox form arrived with the swap");
+  check(!!main.querySelector('input[type="file"]'),
+    "and it is a real file input, not a text box");
+  check(!!main.querySelector('form[action="/files/upload"] button[type="submit"]'),
+    "with a button that sends it");
+  check(errors.length === 0, "no script errors on the file screen", errors.join("; "));
+
+  /* The path bar is a GET form. Submitting it reuses the soft path, so the page
+     you were reading stays on screen while the next one arrives. */
+  const listed = boot(answer, listing, "/files?path=tickets");
+  main = listed.window.document.querySelector("main.content");
+  const pathForm = main.querySelector('form[action="/files"]');
+  check(!!pathForm, "the path bar is a form");
+  check(pathForm && pathForm.getAttribute("method") === "get",
+    "it gets, so the address carries the path");
+  const field = pathForm && pathForm.querySelector('input[name="path"]');
+  const before = calls.length;
+  if (field) {
+    field.value = "README.md";
+    pathForm.dispatchEvent(new listed.window.Event("submit", {
+      bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+    check(calls.slice(before).some((u) => u.includes("/files?path=README.md")),
+      "submitting reads the file over the soft path",
+      calls.slice(before).join(" | "));
+    main = listed.window.document.querySelector("main.content");
+    check(main.textContent.includes("sha256"),
+      "and the file page replaces the listing in place");
+    check(listed.window.location.search.includes("path=README.md"),
+      "with the address carrying what you asked for",
+      listed.window.location.search);
+  }
+  check(listed.errors.length === 0, "no script errors on the path bar",
+    listed.errors.join("; "));
+
+  /* A download is the one thing on this screen that must leave the page alone:
+     a soft visit would parse bytes as HTML and fall back to a reload. */
+  const hard = [...filePage.matchAll(/<a[^>]*data-hard[^>]*href="([^"]+)"/g)]
+    .map((m) => m[1].replace(/&amp;/g, "&"));
+  check(hard.length > 0, "the download link is marked hard", `${hard.length} found`);
+  check(hard.every((href) => href.startsWith("/files/raw")),
+    "and it is the raw route", hard.join(", "));
+}
+
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed}/${results.length} checks passed`);
 process.exit(failed ? 1 : 0);

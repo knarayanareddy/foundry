@@ -369,6 +369,15 @@ def _audit(root: str, event: dict) -> None:
         fh.write(json.dumps(event, sort_keys=True) + "\n")
 
 
+def note(root: str, event: dict) -> None:
+    """Write one audited fact that is not an edit — an upload, a deletion.
+
+    The inbox does not change a policy file, but it does change what this
+    machine holds, and the audit log is where this console says so.
+    """
+    _audit(root, event)
+
+
 def audit(root: str, limit: int = 100) -> list[dict]:
     path = os.path.join(root, UI_DIR, "audit.jsonl")
     out = []
